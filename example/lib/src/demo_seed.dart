@@ -18,20 +18,20 @@ import 'models/demo_stream.dart';
 ///
 /// ```
 /// # unprotected
-/// 6d75bc7a-6ef7-4b20-ad0e-b11f11bab3e6
-/// 6dfe8ed6-c83e-4791-a3a8-29420e847011, Trailer
+/// YOUR_PLAYBACK_ID
+/// YOUR_PLAYBACK_ID, Your title
 ///
 /// # signed, but not protected
-/// 13ee64af-28c8-43e8-a83d-e9308a83eec8, Protected, eyJhbGciOi…
+/// YOUR_PLAYBACK_ID, Your title, YOUR_PLAYBACK_TOKEN
 ///
 /// # DRM: the fourth field is the licence token, and its presence is what
 /// # turns DRM on
-/// 12f8d4d9-3b03-433c-997b-76d740d621ad, DRM prod, eyJwbGF5…, eyJkcm0i…
+/// YOUR_PLAYBACK_ID, Your title, YOUR_PLAYBACK_TOKEN, YOUR_DRM_TOKEN
 ///
 /// # An asset in another environment: the fifth field is the playback host and
 /// # the sixth the DRM host. Blank fields fall back to the package defaults,
 /// # so a production stream needs neither.
-/// c29dfdd1-…, DRM staging, eyJwbGF5…, eyJkcm0i…, stream.fastpix.com, api.fastpix.com
+/// YOUR_PLAYBACK_ID, Your title, YOUR_PLAYBACK_TOKEN, YOUR_DRM_TOKEN, stream.fastpix.com, api.fastpix.com
 /// ```
 ///
 /// Set the two hosts together. FastPix serves the manifest and the licence
@@ -78,7 +78,7 @@ class DemoSeed {
   /// file:
   ///
   /// ```
-  /// flutter run --dart-define='FASTPIX_PLAYBACK_IDS=12f8d4d9-…, DRM prod, <token>, <drmToken>'
+  /// flutter run --dart-define='FASTPIX_PLAYBACK_IDS=YOUR_PLAYBACK_ID, Your title, YOUR_PLAYBACK_TOKEN, YOUR_DRM_TOKEN'
   /// ```
   ///
   /// A credential passed this way is in your shell history and in the built
@@ -136,10 +136,10 @@ class DemoSeed {
 
   /// The catalog the demo ships with.
   ///
-  /// Committed deliberately. These are **public playback IDs**, not secrets —
-  /// they identify assets, they do not authorise access to them — so keeping
-  /// them here means the demo works on a fresh clone with no setup, on any
-  /// machine, in CI, and from a release APK.
+  /// These are **placeholders**: nothing here plays until each
+  /// `YOUR_PLAYBACK_ID_n` is replaced with a playback ID from your FastPix
+  /// workspace, or real streams are supplied through `assets/local/streams.txt`
+  /// or a define. Every ID must be unique, since [parse] drops repeats.
   ///
   /// They are not read from `.env`. That file is gitignored, and a declared
   /// asset that is missing is a **build failure**, not a graceful degradation
@@ -164,26 +164,13 @@ class DemoSeed {
   /// flutter run --dart-define=FASTPIX_PLAYBACK_IDS=id-one,id-two
   /// ```
   static const List<String> defaultCatalog = <String>[
-    '2125094c-db43-4748-90e1-18539f2ccf98, Multiple tracks',
-    '6d75bc7a-6ef7-4b20-ad0e-b11f11bab3e6, Long video (1 hr)',
-    '80ebde8a-8b3f-42a7-9d46-37abc11e4e34, One minute video',
-    'c47238ad-97d1-4469-a302-b29e01252d28, Ten second video',
-    '8bc12a9a-9796-412b-89c5-5ab66380e016, Big Buck Bunny',
-    'fffca268-393e-4c26-ba15-6465bd088e5b, Product advertisement',
-    'e4f7b73c-0f69-4eb6-a916-afd56d1bc513, Nature',
-    '76a15ba8-7db2-4c72-b9e0-e15c454f4d9b, Magnificent view of Earth (4 hr)',
-    'e5ce0dd5-e927-455e-ac4a-42044d0d1ed4, Thirty second video',
-    '6ea06f51-03fa-4892-8469-eb98c241c048, Nature II',
-    'fb851d80-bc74-4959-97e0-b0bece0c1945,cartoon',
-    'be99a892-9bd1-46c4-b1bf-9950ae9aaff1, reel1',
-    '9d30cad8-fc79-41bc-9359-7ef8194b9500,reel2',
-    'ce8a4e04-fbc6-4a4b-8d49-95821afa83d4,reel3',
-    '6a49da1a-6c3e-4c2b-96d2-a0606b8e252a, audio level test'
-    // No DRM entries here, deliberately. A protected stream needs a licence
-    // token, a committed file may not carry one, and a DRM playback ID listed
-    // without its token and its host is not a stream that half works — it is a
-    // 404 that reads like a deleted asset. They live in `.env`, which supplies
-    // all four fields at once. See [_extra].
+    'YOUR_PLAYBACK_ID_1, Video title 1',
+    'YOUR_PLAYBACK_ID_2, Video title 2',
+    'YOUR_PLAYBACK_ID_3, Video title 3',
+    'YOUR_PLAYBACK_ID_4, Video title 4',
+    // Do not add DRM streams here: they need tokens, and tokens must not be
+    // committed. Add them to `assets/local/streams.txt` or `.env` instead:
+    // id, title, token, drmToken, host, drmHost
   ];
 
   /// Whether IDs were supplied on the run command.

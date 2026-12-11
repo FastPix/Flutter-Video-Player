@@ -15,7 +15,7 @@ the HLS playlist fetches.
                        DESC
   s.homepage         = 'https://github.com/FastPix/Flutter-Video-Player'
   s.license          = { :file => '../LICENSE' }
-  s.author           = { 'FastPix' => 'aitools.player@fastpix.com' }
+  s.author           = 'FastPix'
   s.source           = { :path => '.' }
   s.source_files     = 'Classes/**/*'
   # Required so the Objective-C hooks are visible to this pod's Swift files.

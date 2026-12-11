@@ -21,8 +21,8 @@ flutter pub get
 flutter run
 ```
 
-It starts with a seeded catalog of public FastPix playback IDs, so there is
-something to play immediately. To use your own instead:
+The seeded catalog holds placeholder playback IDs, so nothing plays until you
+supply your own:
 
 ```bash
 flutter run --dart-define=FASTPIX_PLAYBACK_IDS='id-one;id-two;id-three'
@@ -34,7 +34,7 @@ drmToken, host, drmHost`, and everything after the playback ID is optional, so a
 single tokened stream can be given the same way:
 
 ```bash
-flutter run --dart-define=FASTPIX_PLAYBACK_IDS='12f8d4d9-…, DRM prod, <token>, <drmToken>'
+flutter run --dart-define=FASTPIX_PLAYBACK_IDS='YOUR_PLAYBACK_ID, Your title, YOUR_PLAYBACK_TOKEN, YOUR_DRM_TOKEN'
 ```
 
 Command line IDs take precedence over the stored catalog and replace it. To add
@@ -88,7 +88,7 @@ Below the player it exposes the parts usually invisible:
   seeded streams declare no skip segments, so that row reads *None* until you
   play a source that carries them.
 
-The seeded streams are public video on demand with no token and no DRM, so the
+The seeded entries are placeholders with no token and no DRM, so the
 *Live now* rail stays empty until you add a stream with the live switch on.
 
 ### Adding a stream
@@ -185,10 +185,11 @@ scrubber, skip and play controls, receiver volume, and a subtitle picker fed by
 the tracks the receiver reports. It renders inline and in fullscreen. Stopping
 brings playback back to the phone.
 
-The demo is configured with a FastPix custom receiver, which is what makes DRM
-casting possible at all. Google's Default Media Receiver cannot perform a
-license request, so a protected stream is refused without one. None of the
-seeded streams are protected, so this only matters once you add one.
+The demo is configured with Google's public Default Media Receiver, which casts
+unprotected streams. It cannot perform a license request, so a protected stream
+is refused. To cast DRM streams, set your own receiver ID in
+`lib/src/cast_service.dart` and in the `NSBonjourServices` entry of
+`ios/Runner/Info.plist`.
 
 A diagnostics sheet opens from the tune icon on the home screen and the
 **Diagnostics** chip on the watch screen, for when casting misbehaves:

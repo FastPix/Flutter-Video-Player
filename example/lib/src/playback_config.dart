@@ -19,9 +19,9 @@ import 'package:flutter/foundation.dart';
 /// they are safe to vary without breaking preload adoption.
 FastPixPlayerConfiguration demoPlayerConfiguration() =>
     FastPixPlayerConfiguration(
-      '1214356676111040513',
-      'demo-viewer',
-      'metrix.ws.fastpix.io',
+      'YOUR_WORKSPACE_ID',
+      'YOUR_VIEWER_ID',
+      'YOUR_BEACON_URL',
       // No lock-screen / Control Center media panel in the demo.
       enableNowPlaying: false,
       spritesheetConfiguration: demoSpritesheetSettings.value,

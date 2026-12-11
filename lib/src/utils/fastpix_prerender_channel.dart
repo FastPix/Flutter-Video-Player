@@ -14,6 +14,38 @@ int? fastPixEngineTextureId(BetterPlayerController engine) =>
     // ignore: invalid_use_of_visible_for_testing_member
     engine.videoPlayerController?.textureId;
 
+/// How far ahead the playing player buffers on iOS.
+///
+/// Left to itself AVFoundation buffers most of the video ahead, and it never
+/// replaces buffered video with a lower quality: a lower quality picked then
+/// (or chosen by the engine on a slower network) showed only once all of it had
+/// played — over 100 s, measured on device. With 10 s ahead it shows within
+/// about 10 s. A higher quality is unaffected: AVFoundation replaces lower
+/// buffered video itself. The hidden prerender keeps its own, shorter limit.
+const Duration fastPixPlayingForwardBuffer = Duration(seconds: 10);
+
+/// Limit how far ahead [textureId]'s player buffers, on iOS.
+///
+/// A hidden prerender keeps its own limit; [limit] is what it gets once
+/// promoted. False when native has no such player (yet) or no channel.
+Future<bool> fastPixSetForwardBuffer(int textureId, Duration limit) async {
+  try {
+    return await FastPixPrerenderChannel._channel.invokeMethod<bool>(
+          'setForwardBuffer',
+          {
+            'textureId': textureId,
+            'seconds': limit.inMilliseconds / 1000,
+          },
+        ) ??
+        false;
+  } on MissingPluginException {
+    return false;
+  } on PlatformException catch (error) {
+    debugPrint('[FastPixPrerender] setForwardBuffer failed: $error');
+    return false;
+  }
+}
+
 /// Which job an engine player's native view has.
 enum FastPixPrerenderRole {
   /// The player the viewer is watching; native owners may select it.

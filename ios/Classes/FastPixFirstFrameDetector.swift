@@ -11,7 +11,8 @@ import AVFoundation
 /// sent once.
 ///
 /// [restore] puts the saved value back when the player is promoted or
-/// released. Main thread throughout.
+/// released - or the playing limit, once [setForwardBuffer] has set one for
+/// it. Main thread throughout.
 final class FastPixFirstFrameDetector {
     static let shared = FastPixFirstFrameDetector()
 
@@ -92,6 +93,20 @@ final class FastPixFirstFrameDetector {
         guard let values = saved.removeValue(forKey: textureId),
               let player = values.player else { return }
         player.currentItem?.preferredForwardBufferDuration = values.forwardBuffer
+    }
+
+    /// Limit how far ahead [textureId]'s player buffers. A hidden player keeps
+    /// its 5 s: the limit becomes the value [restore] puts back at promotion.
+    /// False when no mounted player has that textureId.
+    func setForwardBuffer(textureId: Int64, seconds: TimeInterval) -> Bool {
+        if let values = saved[textureId], let player = values.player {
+            saved[textureId] = Saved(player: player, forwardBuffer: seconds)
+            return true
+        }
+        guard let item = FastPixPipOwner.layer(forTextureId: textureId)?
+            .player?.currentItem else { return false }
+        item.preferredForwardBufferDuration = seconds
+        return true
     }
 
     private func itemStatusChanged(textureId: Int64, item: AVPlayerItem) {

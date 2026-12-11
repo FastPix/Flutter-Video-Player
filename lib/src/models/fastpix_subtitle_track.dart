@@ -1,5 +1,7 @@
 import 'package:better_player_plus/better_player_plus.dart';
 
+import '../utils/fastpix_language_names.dart';
+
 /// A single selectable subtitle/caption track, in FastPix-owned terms.
 ///
 /// Wraps the engine's `BetterPlayerSubtitlesSource` so a custom subtitle menu
@@ -25,11 +27,27 @@ class FastPixSubtitleTrack {
   /// tracks are discovered by the engine at load time.
   final bool isEmbedded;
 
+  /// The language's English name, e.g. `Hindi` for `hi`, as iOS and Android
+  /// give it. Derived from [language] for common languages; null when the code
+  /// is missing or not one of them.
+  String? get languageName => fastPixLanguageName(language);
+
+  /// Whether this is the track showing now, as iOS's and Android's
+  /// `isSelected`. True only in a list from `getSubtitleTracks()` or the track
+  /// from `getCurrentSubtitleTrack()`, read at that moment.
+  final bool isSelected;
+
+  /// Whether the source marks this track as its default — `DEFAULT=YES` in
+  /// the manifest — as iOS's and Android's `isDefault`.
+  final bool isDefault;
+
   const FastPixSubtitleTrack({
     required this.id,
     this.label,
     this.language,
     this.isEmbedded = false,
+    this.isSelected = false,
+    this.isDefault = false,
   });
 
   /// Build from an engine subtitle source. [index] disambiguates two sources
@@ -46,9 +64,13 @@ class FastPixSubtitleTrack {
       id: (name != null && name.isNotEmpty) ? name : 'subtitle-$index',
       label: name,
       isEmbedded: isEmbedded,
+      isDefault: source.selectedByDefault ?? false,
     );
   }
 
+  /// The same track whether or not it is showing: [isSelected] and
+  /// [isDefault] describe it and are not part of what it is, so a track read
+  /// before it was selected still selects it afterwards.
   @override
   bool operator ==(Object other) =>
       other is FastPixSubtitleTrack &&
@@ -63,5 +85,7 @@ class FastPixSubtitleTrack {
   @override
   String toString() =>
       'FastPixSubtitleTrack(id: $id, label: $label, '
-      'language: $language, isEmbedded: $isEmbedded)';
+      'language: $language, isEmbedded: $isEmbedded, '
+      'languageName: $languageName, '
+      'isSelected: $isSelected, isDefault: $isDefault)';
 }

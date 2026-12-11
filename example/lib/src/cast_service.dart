@@ -13,12 +13,12 @@ class CastService extends ChangeNotifier with WidgetsBindingObserver {
 
   static final CastService instance = CastService._();
 
-  /// FastPix's registered custom receiver.
+  /// Google's public Default Media Receiver, which plays unprotected streams.
   ///
-  /// Required for DRM: Google's Default Media Receiver cannot perform a
-  /// license request. The receiver page forces fMP4 itself, so the segment
-  /// format hint below only matters on the default receiver.
-  static const String receiverAppId = 'F9461BDD';
+  /// Replace it with your own custom receiver ID to cast DRM streams: the
+  /// default receiver cannot perform a license request. Change the matching
+  /// `NSBonjourServices` entry in `ios/Runner/Info.plist` as well.
+  static const String receiverAppId = 'CC1AD845';
 
   FastPixCastController? _controller;
 

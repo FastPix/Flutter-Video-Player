@@ -10,6 +10,7 @@ import 'fastpix_quality_menu.dart';
 import 'fastpix_seek_bar.dart';
 import 'fastpix_seek_preview_menu.dart';
 import 'fastpix_subtitle_menu.dart';
+import 'fastpix_volume_control.dart';
 
 /// The app-owned control layer for the headless [FastPixVideoSurface].
 ///
@@ -153,45 +154,55 @@ class _FastPixCustomControlsState extends State<FastPixCustomControls> {
               top: 0,
               left: widget.leadingInset,
               right: 0,
-              // Scaled down rather than overflowing: with every menu present
-              // this row is ~430px, wider than a portrait reel's box.
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Opens the queue: previous/next walk the playlist a step at
-                      // a time, this is how the viewer reaches any item directly.
-                      _PlaylistPanelButton(
-                        controller: controller,
-                        onPressed: () => setState(() => _playlistOpen = true),
-                      ),
-                      FastPixQualityMenu(controller: controller),
-                      FastPixAudioTrackMenu(controller: controller),
-                      FastPixSubtitleMenu(controller: controller),
-                      FastPixPlaybackRateMenu(controller: controller),
-                      // Greyed out while the "Picture-in-Picture" switch is
-                      // off, rather than a button that silently does nothing.
-                      ValueListenableBuilder<bool>(
-                        valueListenable: demoPip,
-                        builder: (context, enabled, _) => IconButton(
-                          color: Colors.white,
-                          disabledColor: Colors.white38,
-                          icon: const Icon(Icons.picture_in_picture_alt_rounded),
-                          tooltip: 'Picture in Picture',
-                          onPressed:
-                              enabled ? () => controller.pip.togglePip() : null,
+              child: Row(
+                children: [
+                  Expanded(
+                    // Scaled down rather than overflowing: with every menu present
+                    // this row is ~430px, wider than a portrait reel's box.
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Opens the queue: previous/next walk the playlist a step at
+                            // a time, this is how the viewer reaches any item directly.
+                            _PlaylistPanelButton(
+                              controller: controller,
+                              onPressed: () =>
+                                  setState(() => _playlistOpen = true),
+                            ),
+                            FastPixQualityMenu(controller: controller),
+                            FastPixAudioTrackMenu(controller: controller),
+                            FastPixSubtitleMenu(controller: controller),
+                            FastPixPlaybackRateMenu(controller: controller),
+                            // Greyed out while the "Picture-in-Picture" switch is
+                            // off, rather than a button that silently does nothing.
+                            ValueListenableBuilder<bool>(
+                              valueListenable: demoPip,
+                              builder: (context, enabled, _) => IconButton(
+                                color: Colors.white,
+                                disabledColor: Colors.white38,
+                                icon: const Icon(
+                                  Icons.picture_in_picture_alt_rounded,
+                                ),
+                                tooltip: 'Picture in Picture',
+                                onPressed: enabled
+                                    ? () => controller.pip.togglePip()
+                                    : null,
+                              ),
+                            ),
+                            _CastButton(
+                              controller: controller,
+                              onPressed: widget.onCastPressed,
+                            ),
+                          ],
                         ),
                       ),
-                      _CastButton(
-                        controller: controller,
-                        onPressed: widget.onCastPressed,
-                      ),
-                    ],
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
             // Center: skip back / play-pause / skip forward.
@@ -227,41 +238,62 @@ class _FastPixCustomControlsState extends State<FastPixCustomControls> {
                 ),
               ),
             ),
-            // Bottom: seekbar + fullscreen.
+            // Bottom: the timeline, with the player's mute icon and volume
+            // slider in a short row under it — both always shown, not opened
+            // by a tap or long-press.
             Positioned(
               bottom: 0,
               left: 0,
               right: 0,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-                child: Row(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: FastPixSeekBar(
-                        controller: controller,
-                        previewMaxHeight: playerHeight.isFinite
-                            ? playerHeight * _previewHeightFraction
-                            : null,
-                      ),
-                    ),
-                    // Beside the bar whose previews it switches; the top bar
-                    // is already as wide as a portrait phone allows.
-                    FastPixSeekPreviewMenu(controller: controller),
-                    IconButton(
-                      color: Colors.white,
-                      icon: Icon(
-                        widget.isFullscreen
-                            ? Icons.fullscreen_exit_rounded
-                            : Icons.fullscreen_rounded,
-                      ),
-                      onPressed: widget.onToggleFullscreen,
-                    ),
+                    _buildTimelineRow(controller, playerHeight),
+                    FastPixVolumeControl(controller: controller),
                   ],
                 ),
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildTimelineRow(
+    FastPixPlayerController controller,
+    double playerHeight,
+  ) {
+    // As tall as the seek bar, so the 48px preview and fullscreen buttons
+    // don't hold the row — and the track — up from the bottom edge.
+    return SizedBox(
+      height: 32,
+      child: Row(
+        children: [
+          Expanded(
+            child: FastPixSeekBar(
+              controller: controller,
+              previewMaxHeight: playerHeight.isFinite
+                  ? playerHeight * _previewHeightFraction
+                  : null,
+            ),
+          ),
+          // Beside the bar whose previews it switches; the top bar
+          // is already as wide as a portrait phone allows.
+          FastPixSeekPreviewMenu(controller: controller),
+          IconButton(
+            color: Colors.white,
+            icon: Icon(
+              widget.isFullscreen
+                  ? Icons.fullscreen_exit_rounded
+                  : Icons.fullscreen_rounded,
+            ),
+            onPressed: widget.onToggleFullscreen,
+          ),
+        ],
       ),
     );
   }

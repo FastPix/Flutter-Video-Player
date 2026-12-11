@@ -209,6 +209,33 @@ class FastPixPlayerVolumeChangedEvent extends FastPixPlayerEvent {
   }) : super(type: 'volumeChanged');
 }
 
+/// Fired when the volume or mute state changes.
+///
+/// [isSystemChange] tells the two sources apart:
+/// * `false` — `toggleMute()` or `setVolume()`; [volume] is the player volume.
+/// * `true` — the hardware buttons, Control Center or the system volume
+///   slider; [volume] is the device media volume. The player volume and mute
+///   state are not changed by it.
+class FastPixVolumeDidChangeEvent extends FastPixPlayerEvent {
+  /// Volume, 0.0 to 1.0.
+  final double volume;
+
+  /// Whether the player is muted, or, for a system change, whether the device
+  /// volume is 0.
+  final bool isMuted;
+
+  /// Whether the change came from the device rather than from the app.
+  final bool isSystemChange;
+
+  FastPixVolumeDidChangeEvent({
+    required super.timestamp,
+    required this.volume,
+    required this.isMuted,
+    required this.isSystemChange,
+    super.data,
+  }) : super(type: 'fastPixVolumeDidChange');
+}
+
 /// Fullscreen changed event - fired when fullscreen state changes
 class FastPixPlayerFullscreenChangedEvent extends FastPixPlayerEvent {
   /// Whether fullscreen is enabled

@@ -10,6 +10,7 @@ import '../enums/fastpix_video_fit.dart';
 import '../fastpix_player_configuration.dart';
 import '../models/fastpix_player_controls_configuration.dart';
 import '../models/fastpix_player_data_source.dart';
+import 'fastpix_subtitles_layout.dart';
 
 /// Accent used for the played portion of the seek bar.
 ///
@@ -77,8 +78,9 @@ Widget fastPixFullscreenRoute(
 ///
 /// So anything that is going to be adopted has to be born with the playback
 /// configuration already applied, which means one builder, shared by both
-/// paths. Warming overrides only `autoPlay`, `autoDispose` and
-/// `handleLifecycle`; everything else comes from here.
+/// paths. Warming overrides only `autoPlay` and `handleLifecycle` (and sets
+/// `autoDispose: false`, which this already is); everything else comes from
+/// here.
 ///
 /// See also [betterPlayerConfigurationFingerprint], which gates adoption on
 /// these same inputs.
@@ -109,11 +111,21 @@ BetterPlayerConfiguration buildBetterPlayerConfiguration({
     // replace it with their own box's ratio through setOverriddenAspectRatio,
     // so the engine's inner box always matches the one it is drawn in.
     handleLifecycle: false,
+    // The app owns the player through FastPixPlayerController and releases it
+    // with `dispose()`; the SDK itself always releases with `forceDispose`.
+    // Left at the engine's `true`, the engine's widget disposed the player the
+    // moment it left the tree — a pushed route, a tab or a feed scrolled away
+    // — while the app still held the controller, and coming back threw "used
+    // after being disposed". A warmed player was already built this way.
+    autoDispose: false,
     controlsConfiguration: buildControlsConfiguration(controlConfiguration),
     // Set on both the warm and the playing path, and identically: this lands
     // in a final field, so a player warmed without it could never show a
     // fullscreen overlay once adopted. Harmless when no overlay is registered.
     routePageBuilder: fastPixFullscreenRoute,
+    // One per player: its sizes follow where that player is drawn, through a
+    // getter the controller binds — see FastPixSubtitlesConfiguration.
+    subtitlesConfiguration: FastPixSubtitlesConfiguration(),
     // iOS-specific configurations for better HLS support
     allowedScreenSleep: false,
     // Additional configurations for better replay support
@@ -273,6 +285,10 @@ Color? parseFastPixColor(String? value) {
 /// Deliberately excluded: `workSpaceId`, `viewerId` and `beaconUrl`. Those
 /// drive metrics, are applied after adoption, and including them would cause
 /// spurious refusals.
+///
+/// Also excluded: `subtitlesConfiguration`, which holds no inputs at all: its
+/// sizes are decided at draw time by the controller that adopts the player,
+/// so it cannot differ between a warmed player and the playback adopting it.
 String betterPlayerConfigurationFingerprint({
   FastPixPlayerConfiguration? configuration,
   FastPixPlayerDataSource? dataSource,

@@ -27,6 +27,12 @@ class FastPixPlayerEventTypes {
   // Volume events
   static const String volumeChanged = 'volumeChanged';
 
+  /// Fired when the volume or mute state changes: by `toggleMute()` or
+  /// `setVolume()` (`isSystemChange: false`), or by the hardware buttons or the
+  /// system volume slider (`isSystemChange: true`). Carries a
+  /// `FastPixVolumeDidChangeEvent`.
+  static const String fastPixVolumeDidChange = 'fastPixVolumeDidChange';
+
   // Fullscreen events
   static const String fullscreenChanged = 'fullscreenChanged';
 
@@ -51,13 +57,31 @@ class FastPixPlayerEventTypes {
   /// Fired when the active quality changes, automatic switches included.
   static const String qualityLevelChanged = 'qualityLevelChanged';
 
-  /// Fired when audio tracks first become available.
+  /// Fired when audio tracks become available, and again whenever the list
+  /// changes.
   static const String audioTracksReady = 'audioTracksReady';
 
   /// Fired when the active audio track changes.
   static const String audioTrackChanged = 'audioTrackChanged';
 
-  /// Fired when subtitle tracks first become available.
+  /// Fired when an audio track switch starts and when it has finished.
+  /// Carries a `FastPixAudioTrackSwitchingEvent`.
+  static const String audioTrackSwitching = 'audioTrackSwitching';
+
+  /// Fired when an audio track could not be selected. Carries a
+  /// `FastPixAudioTrackFailedEvent`.
+  static const String audioTrackFailed = 'audioTrackFailed';
+
+  /// Fired when a subtitle track could not be selected or turned off.
+  /// Carries a `FastPixSubtitlesLoadedFailedEvent`.
+  static const String subtitlesLoadedFailed = 'subtitlesLoadedFailed';
+
+  /// Fired when the subtitle text on screen changes, with empty text when
+  /// none is showing. Carries a `FastPixSubtitleCueChangeEvent`.
+  static const String subtitleCueChange = 'subtitleCueChange';
+
+  /// Fired when subtitle tracks become available, and again whenever the
+  /// list changes. An empty list means the video has no subtitles.
   static const String subtitleTracksReady = 'subtitleTracksReady';
 
   /// Fired when the active subtitle track changes or is disabled.
@@ -215,6 +239,7 @@ class FastPixPlayerEventTypes {
     durationChanged,
     positionChanged,
     volumeChanged,
+    fastPixVolumeDidChange,
     fullscreenChanged,
     playbackRateChanged,
     scrubStarted,
@@ -273,7 +298,11 @@ class FastPixPlayerEventTypes {
   static List<String> get progress => [durationChanged, positionChanged];
 
   /// Get control-related event types
-  static List<String> get controls => [volumeChanged, fullscreenChanged];
+  static List<String> get controls => [
+    volumeChanged,
+    fastPixVolumeDidChange,
+    fullscreenChanged,
+  ];
 
   /// Get custom-UI event types
   static List<String> get customUi => [

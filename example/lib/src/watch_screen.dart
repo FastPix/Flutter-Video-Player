@@ -7,11 +7,15 @@ import 'package:flutter/services.dart';
 import 'cast_service.dart';
 import 'custom_ui/fastpix_custom_controls.dart';
 import 'playback_config.dart';
+import 'widgets/crop_to_fill_box.dart';
 import 'widgets/pip_switch.dart';
 import 'widgets/precache_panel.dart';
 import 'widgets/playlist_rail.dart';
 import 'widgets/preload_badge.dart';
 import 'widgets/prerender_panel.dart';
+import 'widgets/preferred_language_settings.dart';
+import 'widgets/track_language_test_panel.dart';
+import 'widgets/volume_speed_test_panel.dart';
 import 'catalog.dart';
 import 'models/demo_stream.dart';
 import 'theme.dart';
@@ -318,6 +322,13 @@ class _WatchScreenState extends State<WatchScreen>
   @override
   void initState() {
     super.initState();
+    // The languages chosen on the home screen, given to this screen's player
+    // before it loads anything: the setting is per player in the SDK, as on
+    // iOS and Android, so the app passes it to each player it creates.
+    _controller
+      ..setPreferredAudioTrack(PreferredLanguageSettings.savedAudio)
+      ..setPreferredSubtitleTrack(PreferredLanguageSettings.savedSubtitle)
+      ..setSubtitlesOffByDefault(PreferredLanguageSettings.subtitlesOff);
     WidgetsBinding.instance.addObserver(this);
     // Attach the app's cast controller so the custom transport's cast glyph
     // (and `toggleCast()`/`isCasting`) work. The app owns its lifecycle.
@@ -706,6 +717,8 @@ class _WatchScreenState extends State<WatchScreen>
               SliverToBoxAdapter(child: _buildMeta(isCasting)),
               SliverToBoxAdapter(child: _buildActions()),
               SliverToBoxAdapter(child: PipSwitch(controller: _controller)),
+              SliverToBoxAdapter(child: _buildVolumeSpeedTestPanel()),
+              SliverToBoxAdapter(child: _buildTrackLanguageTestPanel()),
               SliverToBoxAdapter(child: _buildPrerenderPanel()),
               SliverToBoxAdapter(child: _buildUpNext()),
               SliverToBoxAdapter(child: _buildDetails()),
@@ -775,10 +788,14 @@ class _WatchScreenState extends State<WatchScreen>
                       ),
                       child: Stack(
                         children: [
-                          FastPixVideoSurface(
-                            key: _surfaceKey,
-                            controller: _controller,
-                            matchVideoAspectRatio: true,
+                          // A landscape video fills a taller 4:3 box with its
+                          // sides cropped; a vertical one is unchanged.
+                          CropToFillBox(
+                            child: FastPixVideoSurface(
+                              key: _surfaceKey,
+                              controller: _controller,
+                              matchVideoAspectRatio: true,
+                            ),
                           ),
                           Positioned.fill(child: _buildControls()),
                         ],
@@ -1276,6 +1293,16 @@ class _WatchScreenState extends State<WatchScreen>
   /// absence of a loading gap between items. This says what happened and how long
   /// the item took to its first frame — above the up-next rail, where testers
   /// look while moving between items.
+  Widget _buildVolumeSpeedTestPanel() => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+    child: VolumeSpeedTestPanel(controller: _controller),
+  );
+
+  Widget _buildTrackLanguageTestPanel() => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+    child: TrackLanguageTestPanel(controller: _controller),
+  );
+
   Widget _buildPrerenderPanel() => Padding(
     padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
     child: PrerenderPanel(controller: _controller),

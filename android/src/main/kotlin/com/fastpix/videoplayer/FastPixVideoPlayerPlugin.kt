@@ -17,6 +17,7 @@ import android.util.Rational
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.PluginRegistry
@@ -70,6 +71,10 @@ class FastPixVideoPlayerPlugin :
      *  native owner that could select a hidden player. */
     private val prerenderRoles = mutableMapOf<Long, String>()
     private var firstFrameDetector: FastPixFirstFrameDetector? = null
+
+    /** Device media volume changes for `FastPixVolumeDidChangeEvent`. */
+    private var volumeChannel: EventChannel? = null
+    private var volumeObserver: FastPixVolumeObserver? = null
 
     private var activityBinding: ActivityPluginBinding? = null
     private var context: Context? = null
@@ -255,6 +260,11 @@ class FastPixVideoPlayerPlugin :
             it.setMethodCallHandler(::onPrerenderMethodCall)
         }
         prerenderChannel = prerender
+        val volume = FastPixVolumeObserver(binding.applicationContext)
+        volumeChannel = EventChannel(binding.binaryMessenger, VOLUME_EVENTS_CHANNEL).also {
+            it.setStreamHandler(volume)
+        }
+        volumeObserver = volume
         @Suppress("DEPRECATION")
         val flutterEngine = binding.flutterEngine
         firstFrameDetector = FastPixFirstFrameDetector({ flutterEngine }) { method, textureId ->
@@ -269,6 +279,10 @@ class FastPixVideoPlayerPlugin :
         pipChannel = null
         prerenderChannel?.setMethodCallHandler(null)
         prerenderChannel = null
+        volumeChannel?.setStreamHandler(null)
+        volumeChannel = null
+        volumeObserver?.stop()
+        volumeObserver = null
         prerenderRoles.clear()
         firstFrameDetector?.stopAll()
         firstFrameDetector = null
@@ -634,6 +648,7 @@ class FastPixVideoPlayerPlugin :
         const val LIFECYCLE_CHANNEL = "fastpix_video_player/lifecycle"
         const val PIP_CHANNEL = "fastpix_video_player/pip"
         const val PRERENDER_CHANNEL = "fastpix_video_player/prerender"
+        const val VOLUME_EVENTS_CHANNEL = "fastpix_video_player/volume_events"
         const val METHOD_WARM_MANIFEST = "warmManifest"
         const val METHOD_USER_LEAVE_HINT = "onUserLeaveHint"
         const val METHOD_PIP_STATE_CHANGED = "pipStateChanged"

@@ -1,10 +1,49 @@
 # Changelog
 
+## [1.2.1]
+
+### Added
+- `incrementPlaybackRate()`, `decrementPlaybackRate()`, `resetPlaybackRate()`
+- `toggleMute()`, `isMuted()`, `getCurrentVolume()` (player volume only)
+- `fastPixVolumeDidChange` event, including hardware volume buttons
+- `setPreferredAudioTrack()`, `setPreferredSubtitleTrack()`, `setSubtitlesOffByDefault()`
+- `setSubtitleTrackById()`
+- Track events: `audioTrackSwitching`, `audioTrackFailed`, `subtitlesLoadedFailed`, `subtitleCueChange`, with `FastPixTrackError`
+- `isSelected`, `isDefault`, `languageName` on `FastPixAudioTrack` and `FastPixSubtitleTrack`
+- In-manifest subtitles keep working through network drops and offline
+- `BetterPlayerBufferingConfiguration` exported
+
+### Changed
+- `setPlaybackRate` snaps to the nearest supported speed (0.25x–2.0x)
+- Speed and volume carry over to the next source
+- The player is no longer disposed when its view leaves the screen; call `controller.dispose()`
+- `setVolume` limits out-of-range values to 0.0–1.0 instead of throwing
+- `playbackStateStream` position updates every 300 ms (was about 600 ms)
+- Each video starts on the saved language, else `DEFAULT=YES`, else the first track; use `setSubtitlesOffByDefault(true)` for the old subtitles-off start
+- `audioTracksReady` and `subtitleTracksReady` can fire more than once per source
+- Captions drawn at 12pt (was 14pt) in portrait on phones and in Picture-in-Picture
+- Android: looping videos resume sooner after a stall
+- iOS: picked quality reapplied every 2 s
+- iOS: playing forward buffer set to 10 s, so quality changes show within about 10 s
+
+### Fixed
+- Android: crash when a playlist or segment fails to load (media3 1.10.1)
+- Android: release builds crashing on launch under R8
+- Error 422 when only some quality options were set
+- `p140` rejected by the server
+- Duplicate languages in the audio menu
+- Analytics reporting the wrong SDK version
+- Selected subtitle lost after a network reload
+- Position freezing after seeking near the end of a looping video
+- iOS: `isBuffering` stuck `true`
+- Debug logs removed from play, pause, seek and Picture-in-Picture
+
 ## [1.2.0]
 
 ### Added
 - **Player aspect ratio**: `FastPixPlayer.aspectRatio` (default 16:9) and `matchVideoAspectRatio` (also on `FastPixVideoSurface`), which sizes the player to the video once its size is known
 - **Video fit**: `FastPixPlayerConfiguration.videoFit` — `contain` (default) or `cover`, on Android and iOS. Part of the preload adoption fingerprint
+- **FairPlay**: content keys declare `AVStreamingKeyDeliveryContentKeyType`, as Apple's FPS sample does. No behaviour change was observed
 - **Seek preview spritesheets**: on-demand sources load the FastPix spritesheet in the background, giving a seek bar a thumbnail for any position. Not available for live
 - **Advanced spritesheets**: `enableAdvancedSpritesheet: true` loads a thumbnail every `advancedSpritesheetInterval` seconds (1–10; out of range uses `10`) instead of the normal sheet. An interval not generated yet is retried after 1, 2, 4, 8 and 15 seconds
 - **Spritesheet configuration**: `FastPixPlayerConfiguration.spritesheetConfiguration` — `enableSpritesheet` (default `true`), `enableAdvancedSpritesheet` (default `false`), `advancedSpritesheetInterval` (default `10`)
@@ -22,7 +61,7 @@
 - **iOS letterboxes by default**, matching Android; it previously cropped. Use `videoFit: FastPixVideoFit.cover` for the old behaviour
 - **`startAt` resumes before the first frame**: the player is positioned at `startAt` and only then started, for fresh and preloaded players alike, so a resumed video never shows its opening seconds first
 - Skip-segment seeks are ignored while the viewer is scrubbing
-- **Engine pinned to `better_player_plus: 1.2.1`**, from `^1.2.1`; prerendering depends on its internals
+- **Engine limited to `better_player_plus: ">=1.2.1 <1.3.0"`**, from `^1.2.1`; prerendering depends on its internals
 - iOS: `pip.enabled = false` now also stops windows iOS opens by itself
 
 ### Fixed

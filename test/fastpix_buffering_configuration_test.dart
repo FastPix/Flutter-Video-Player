@@ -1,4 +1,3 @@
-import 'package:better_player_plus/better_player_plus.dart';
 import 'package:fastpix_video_player/fastpix_video_player.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -132,6 +131,61 @@ void main() {
         bufferingConfiguration: fastPixPlayStartBuffering,
       ).toBetterPlayerDataSource();
       expect(built.bufferingConfiguration.bufferForPlaybackMs, 500);
+    });
+  });
+
+  group('looping sources', () {
+    FastPixPlayerDataSource looping([
+      BetterPlayerBufferingConfiguration buffering =
+          const BetterPlayerBufferingConfiguration(),
+    ]) => FastPixPlayerDataSource(
+      playbackId: 'abc123',
+      format: FastPixStreamingFormat.hls,
+      loop: true,
+      bufferingConfiguration: buffering,
+    );
+
+    test('resume sooner after a stall at the engine default', () {
+      final built = looping().toBetterPlayerDataSource().bufferingConfiguration;
+      expect(
+        built.bufferForPlaybackAfterRebufferMs,
+        FastPixPlayerDataSource.loopRebufferResumeMs,
+      );
+      // Only that value changes.
+      expect(
+        built.bufferForPlaybackMs,
+        BetterPlayerBufferingConfiguration.defaultBufferForPlaybackMs,
+      );
+      expect(
+        built.minBufferMs,
+        BetterPlayerBufferingConfiguration.defaultMinBufferMs,
+      );
+      expect(
+        built.maxBufferMs,
+        BetterPlayerBufferingConfiguration.defaultMaxBufferMs,
+      );
+    });
+
+    test('keep a resume value the app chose', () {
+      expect(
+        looping(fastPixPlayStartBuffering)
+            .toBetterPlayerDataSource()
+            .bufferingConfiguration
+            .bufferForPlaybackAfterRebufferMs,
+        2000,
+      );
+    });
+
+    test('a source that does not loop is untouched', () {
+      expect(
+        const FastPixPlayerDataSource(
+          playbackId: 'abc123',
+          format: FastPixStreamingFormat.hls,
+        ).toBetterPlayerDataSource().bufferingConfiguration
+            .bufferForPlaybackAfterRebufferMs,
+        BetterPlayerBufferingConfiguration
+            .defaultBufferForPlaybackAfterRebufferMs,
+      );
     });
   });
 

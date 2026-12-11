@@ -177,7 +177,8 @@ class DemoSeed {
     'fb851d80-bc74-4959-97e0-b0bece0c1945,cartoon',
     'be99a892-9bd1-46c4-b1bf-9950ae9aaff1, reel1',
     '9d30cad8-fc79-41bc-9359-7ef8194b9500,reel2',
-    'ce8a4e04-fbc6-4a4b-8d49-95821afa83d4,reel3'
+    'ce8a4e04-fbc6-4a4b-8d49-95821afa83d4,reel3',
+    '6a49da1a-6c3e-4c2b-96d2-a0606b8e252a, audio level test'
     // No DRM entries here, deliberately. A protected stream needs a licence
     // token, a committed file may not carry one, and a DRM playback ID listed
     // without its token and its host is not a stream that half works — it is a

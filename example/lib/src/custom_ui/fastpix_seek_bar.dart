@@ -114,6 +114,11 @@ class _FastPixSeekBarState extends State<FastPixSeekBar> {
   /// Gap between the top of the slider and the bottom of the preview.
   static const double _previewGap = 4;
 
+  /// Height of the slider row. Below the usual 48px touch target so the
+  /// track sits close to the bottom edge of the video; the thumb's 14px
+  /// overlay radius still gives a 28px grab area.
+  static const double barHeight = 32;
+
   static String _fmt(Duration d) {
     final total = d.inSeconds;
     final h = total ~/ 3600;
@@ -194,7 +199,7 @@ class _FastPixSeekBarState extends State<FastPixSeekBar> {
     // A fixed height: a Slider stretches to fill a tall box, which would move
     // its track away from where the preview is placed above it.
     return SizedBox(
-      height: kMinInteractiveDimension,
+      height: barHeight,
       child: SliderTheme(
         data: SliderTheme.of(context).copyWith(
           trackHeight: 3,
@@ -256,7 +261,7 @@ class _FastPixSeekBarState extends State<FastPixSeekBar> {
             if (previewing)
               Positioned(
                 left: left,
-                bottom: kMinInteractiveDimension + _previewGap,
+                bottom: barHeight + _previewGap,
                 width: previewWidth,
                 child: Center(
                   child: FastPixSeekPreview(

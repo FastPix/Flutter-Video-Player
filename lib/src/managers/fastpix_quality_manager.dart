@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:better_player_plus/better_player_plus.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/fastpix_custom_ui_event.dart';
 import '../models/fastpix_player_event.dart';
@@ -15,11 +18,56 @@ import 'fastpix_engine_accessor.dart';
 /// ([FastPixCustomUIErrorCode.qualitySelectionUnsupported] names it), so this
 /// reports the *requested* level and lets the engine's automatic-switch events
 /// describe what is actually shown.
+///
+/// On iOS a picked quality's cap is set again every [reapplyInterval] while it
+/// is picked, as the native FastPix iOS player does (`reapplyQualityIfNeeded`
+/// on a 2 s timer), so nothing that resets the engine item's preferences
+/// leaves the pick undone. Only the cap is set again — not `setTrack`, whose
+/// `changedTrack` event would report a quality change and an analytics
+/// `variantChanged` every time.
 class FastPixQualityManager {
   final FastPixEngineAccessor _engine;
   final FastPixPlayerEventManager _eventManager;
 
-  FastPixQualityManager(this._engine, this._eventManager);
+  /// Whether a pick is set again periodically. iOS only by default.
+  final bool Function() _reappliesPick;
+
+  /// Starts the periodic re-apply; a seam for tests.
+  final Timer Function(Duration, void Function(Timer)) _periodic;
+
+  /// Sets [track]'s cap on the engine without reporting a change; a seam for
+  /// tests.
+  final Future<void> Function(BetterPlayerAsmsTrack track) _applyCap;
+
+  FastPixQualityManager(
+    this._engine,
+    this._eventManager, {
+    bool Function()? reappliesPick,
+    Timer Function(Duration, void Function(Timer))? periodic,
+    Future<void> Function(BetterPlayerAsmsTrack track)? applyCap,
+  }) : _reappliesPick =
+           reappliesPick ??
+           (() => defaultTargetPlatform == TargetPlatform.iOS),
+       _periodic = periodic ?? Timer.periodic,
+       _applyCap = applyCap ?? _engineCap(_engine);
+
+  /// How often a picked quality is set again, as on the native iOS player.
+  static const Duration reapplyInterval = Duration(seconds: 2);
+
+  static Future<void> Function(BetterPlayerAsmsTrack) _engineCap(
+    FastPixEngineAccessor engine,
+  ) =>
+      (track) async {
+        final video = engine()?.videoPlayerController;
+        if (video == null || !video.value.initialized) return;
+        await video.setTrackParameters(
+          track.width,
+          track.height,
+          track.bitrate,
+        );
+      };
+
+  Timer? _reapplyTimer;
 
   bool _isAuto = true;
   FastPixQualityLevel? _current;
@@ -76,10 +124,32 @@ class FastPixQualityManager {
     _isAuto = false;
     _current = level;
     _emitChanged(level, isAutomatic: false);
+    startReapplying(match);
   }
+
+  /// Set [track]'s cap again every [reapplyInterval] until the pick changes,
+  /// Auto is chosen, the source changes or the manager is disposed.
+  @visibleForTesting
+  void startReapplying(BetterPlayerAsmsTrack track) {
+    _stopReapplying();
+    if (!_reappliesPick()) return;
+    _reapplyTimer = _periodic(reapplyInterval, (_) {
+      // A failed call changes nothing: the next tick tries again.
+      unawaited(_applyCap(track).catchError((Object _) {}));
+    });
+  }
+
+  void _stopReapplying() {
+    _reapplyTimer?.cancel();
+    _reapplyTimer = null;
+  }
+
+  /// Stop setting the pick again, for the controller's disposal.
+  void dispose() => _stopReapplying();
 
   /// Reset quality selection to automatic.
   Future<void> setAuto() async {
+    _stopReapplying();
     final controller = _engine();
     if (controller != null) {
       controller.setTrack(BetterPlayerAsmsTrack.defaultTrack());
@@ -101,6 +171,7 @@ class FastPixQualityManager {
   bool get hasTracks => _rawTracks().isNotEmpty;
 
   void resetForNewSource() {
+    _stopReapplying();
     _isAuto = true;
     _current = null;
   }

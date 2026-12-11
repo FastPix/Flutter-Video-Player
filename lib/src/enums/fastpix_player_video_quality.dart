@@ -1,7 +1,9 @@
 /// Video quality options
 enum FastPixPlayerVideoQuality {
   auto("auto"),
-  p140("140p"),
+  /// The lowest quality. Sent as `144p`, the size the server has; it rejects
+  /// `140p`.
+  p140("144p"),
   p240("240p"),
   p360("360p"),
   p480("480p"),

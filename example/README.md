@@ -61,17 +61,24 @@ Each is a `--dart-define`, read at build time:
 watching*, *Live now* and *On demand*. Every card carries a small preload
 status pill. Tapping a card opens the watch screen with that rail as the
 playlist; long pressing opens a menu to edit, precache or remove the stream.
-The `+` button adds one.
+The `+` button adds one. Above the rails, **Preferred language** sets the audio
+and subtitle language every video starts in. See
+[Audio and subtitle languages](#audio-and-subtitle-languages).
 
-**Watch** plays the stream sized to the video's own aspect ratio
-(`matchVideoAspectRatio`), with a loader in place of a black box while a
-source loads, waits for its first frame or stalls. Below the player it exposes the parts usually invisible:
+**Watch** plays a vertical video at its own shape (`matchVideoAspectRatio`). A
+landscape video fills a taller 4:3 box with its sides cropped, done by the
+app's own `CropToFillBox`, and is shown whole in fullscreen. A loader takes the
+place of a black box while a source loads, waits for its first frame or stalls.
+Below the player it exposes the parts usually invisible:
 
 - *Up next*, with previous and next controls and an **Autoplay next** switch.
   The rail is an SDK playlist: the screen calls `setPlaylist` once and then
   `jumpTo`, and the SDK swaps the source in place rather than the app pushing a
   new screen. Autoplay is `controller.autoPlayNext`, not an app-side listener.
 - A **Picture-in-Picture** switch. See [Picture-in-Picture](#picture-in-picture).
+- A volume and speed panel, and a captions and audio track panel. See
+  [Playback speed and volume](#playback-speed-and-volume) and
+  [Audio and subtitle languages](#audio-and-subtitle-languages).
 - A prerender panel. See [Prerendering](#prerendering).
 - A precache panel with its status and the exact byte count written.
 - A warm start badge reading `WARM START · warmed in Nms` or `COLD START`, which
@@ -110,6 +117,7 @@ only — no widget there reaches past the SDK to the playback engine.
 | `FastPixAudioTrackMenu` | `getAudioTracks`, `setAudioTrack` |
 | `FastPixSubtitleMenu` | `getSubtitleTracks`, `setSubtitleTrack`, `disableSubtitles` |
 | `FastPixPlaybackRateMenu` | `supportedPlaybackRates`, `setPlaybackRate` |
+| `FastPixVolumeControl` | `isMuted`, `toggleMute`, `getCurrentVolume`, `setVolume`, `fastPixVolumeDidChange` |
 | `FastPixPlaylistNavButton` | `playlistStateStream`, `next`, `previous` |
 | `FastPixPlaylistTitle` | `playlistStateStream` |
 | `FastPixSeekPreviewMenu` | `setSpritesheetConfiguration` |
@@ -128,6 +136,30 @@ The seek bar shows a `FastPixSeekPreview` thumbnail while dragging. The
 **seek previews** menu in the control bar switches between the normal
 spritesheet and the advanced one at 1, 2, 5 or 10 seconds, for the video on
 screen and every one after it, so the two can be compared without a rebuild.
+
+### Playback speed and volume
+
+The mute icon and volume slider under the seek bar control the player volume.
+The phone's volume buttons change the device volume, so they never move the
+slider.
+
+The **Volume & speed test** panel on the watch screen has buttons for the speed
+steps, reset, an unsupported speed (1.2x, which plays at 1.25x) and an exact
+volume. It logs every `playbackRateChanged` and `fastPixVolumeDidChange` event,
+including presses of the hardware volume buttons; turn **Observe hardware
+volume** off to see those stop.
+
+### Audio and subtitle languages
+
+**Preferred language** on the home screen takes a label or a code (`Hindi` or
+`hi`) for audio and for subtitles. Subtitles also have *Auto*, the video's
+default track or else its first, and *Off*. The SDK keeps these per player, so
+the app passes them to each watch screen's controller before it loads anything.
+They apply to videos opened afterwards and last until the app restarts.
+
+The **Captions & audio track test** panel on the watch screen lists the video's
+tracks with the selected and default ones marked, shows the caption text from
+`subtitleCueChange`, and logs the audio and subtitle track events.
 
 ### Picture-in-Picture
 
@@ -225,6 +257,10 @@ transitions without it, and grep the log for `PRERENDER promoted`.
 - Prerendering the next playlist item, with `prerenderStatusOf`, the
   prerender events and `updatePrerenderConfiguration`.
 - `matchVideoAspectRatio` on `FastPixVideoSurface`.
+- Speed steps, mute and volume, with `fastPixVolumeDidChange` for app and
+  hardware volume changes.
+- Saved languages with `setPreferredAudioTrack`, `setPreferredSubtitleTrack` and
+  `setSubtitlesOffByDefault`, plus the track and caption events.
 - Seek previews from spritesheets, switched at run time with
   `setSpritesheetConfiguration`.
 - Sharing one `FastPixPlayerConfiguration` between preloading and playback,

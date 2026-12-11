@@ -55,7 +55,8 @@ void main() {
 
       await PlayerTestHarness.load(controller, PlayerTestHarness.source('b'));
 
-      expect(controller.playbackRate, 1.0, reason: 'rate manager reset');
+      // The speed belongs to the controller and is kept on the next source.
+      expect(controller.playbackRate, 2.0, reason: 'speed kept');
       expect(controller.isScrubbing, isFalse, reason: 'scrub reset');
       expect(controller.isQualityAuto, isTrue, reason: 'quality reset');
       expect(controller.pip.isPipActive, isFalse, reason: 'PiP reset');

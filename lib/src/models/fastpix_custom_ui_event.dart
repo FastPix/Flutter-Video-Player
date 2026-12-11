@@ -1,3 +1,4 @@
+import '../enums/fastpix_track_error.dart';
 import 'fastpix_audio_track.dart';
 import 'fastpix_player_event.dart';
 import 'fastpix_quality_level.dart';
@@ -71,7 +72,8 @@ class FastPixQualityLevelChangedEvent extends FastPixPlayerEvent {
   }) : super(type: 'qualityLevelChanged');
 }
 
-/// Emitted when audio tracks first become available.
+/// Emitted when audio tracks become available, and again whenever the list
+/// changes, as iOS's `onAudioTracksUpdated`.
 class FastPixAudioTracksReadyEvent extends FastPixPlayerEvent {
   final List<FastPixAudioTrack> tracks;
 
@@ -93,7 +95,75 @@ class FastPixAudioTrackChangedEvent extends FastPixPlayerEvent {
   }) : super(type: 'audioTrackChanged');
 }
 
-/// Emitted when subtitle tracks first become available.
+/// Emitted when an audio track switch starts ([isSwitching] true) and when it
+/// has finished ([isSwitching] false). Mirrors the iOS SDK's
+/// `onAudioTrackSwitching(isSwitching:)`.
+class FastPixAudioTrackSwitchingEvent extends FastPixPlayerEvent {
+  final bool isSwitching;
+
+  FastPixAudioTrackSwitchingEvent({
+    required super.timestamp,
+    required this.isSwitching,
+    super.data,
+  }) : super(type: 'audioTrackSwitching');
+}
+
+/// Emitted when an audio track could not be selected. Mirrors the iOS SDK's
+/// `onAudioTrackFailed(error:)` (Android: `onAudioTracksLoadedFailed`).
+class FastPixAudioTrackFailedEvent extends FastPixPlayerEvent {
+  final FastPixTrackError error;
+
+  FastPixAudioTrackFailedEvent({
+    required super.timestamp,
+    required this.error,
+    super.data,
+  }) : super(type: 'audioTrackFailed');
+}
+
+/// Emitted when a subtitle track could not be selected or turned off.
+/// Mirrors the iOS and Android SDKs' `onSubtitlesLoadedFailed(error:)`. An
+/// external subtitle file that fails to download is reported separately, by
+/// `externalSubtitleLoadFailed`.
+class FastPixSubtitlesLoadedFailedEvent extends FastPixPlayerEvent {
+  final FastPixTrackError error;
+
+  FastPixSubtitlesLoadedFailedEvent({
+    required super.timestamp,
+    required this.error,
+    super.data,
+  }) : super(type: 'subtitlesLoadedFailed');
+}
+
+/// Emitted when the subtitle text on screen changes. Mirrors the iOS SDK's
+/// `onSubtitleCueChange(information:)`.
+///
+/// [text] is empty when no subtitle is showing: between cues, and when
+/// subtitles are turned off.
+class FastPixSubtitleCueChangeEvent extends FastPixPlayerEvent {
+  /// The cue's text, its lines joined by `\n`, exactly as the subtitle file
+  /// has it (formatting tags such as `<i>` included).
+  final String text;
+
+  /// The playback position at which the cue changed. iOS calls this
+  /// `timestamp`; that name is taken here by the time the event was emitted.
+  final Duration position;
+
+  /// The showing track's language code, or null when the stream declared
+  /// none.
+  final String? languageCode;
+
+  FastPixSubtitleCueChangeEvent({
+    required super.timestamp,
+    required this.text,
+    required this.position,
+    this.languageCode,
+    super.data,
+  }) : super(type: 'subtitleCueChange');
+}
+
+/// Emitted when subtitle tracks become available, and again whenever the
+/// list changes. Empty for a video with no subtitles, as Android's
+/// `onSubtitlesLoaded`.
 class FastPixSubtitleTracksReadyEvent extends FastPixPlayerEvent {
   final List<FastPixSubtitleTrack> tracks;
 

@@ -19,7 +19,7 @@ import 'package:flutter/foundation.dart';
 /// they are safe to vary without breaking preload adoption.
 FastPixPlayerConfiguration demoPlayerConfiguration() =>
     FastPixPlayerConfiguration(
-      'demo-workspace',
+      '1214356676111040513',
       'demo-viewer',
       'metrix.ws.fastpix.io',
       // No lock-screen / Control Center media panel in the demo.

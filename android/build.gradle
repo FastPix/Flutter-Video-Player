@@ -39,6 +39,10 @@ android {
 
     defaultConfig {
         minSdk 21
+        // R8 rules applied in every host app that minifies: keeps the
+        // better_player_plus fields FastPixFirstFrameDetector reflects, and works
+        // around Room 2.6.1's missing constructor rule (see the file).
+        consumerProguardFiles 'consumer-rules.pro'
     }
 
     testOptions {
@@ -66,13 +70,26 @@ dependencies {
     // `compileOnly` does not expose the transitive dependencies of
     // `project(':better_player_plus')`.
     //
-    // Pinned to the version better_player_plus 1.0.8 resolves. A mismatch here
-    // compiles but can fail at runtime on a signature change, so this moves
-    // whenever the engine's media3 does.
-    compileOnly 'androidx.media3:media3-datasource:1.10.0'
-    compileOnly 'androidx.media3:media3-common:1.10.0'
+    // The version the constraints below put in every host app. A mismatch here
+    // compiles but can fail at runtime on a signature change, so the two move
+    // together.
+    compileOnly 'androidx.media3:media3-datasource:1.10.1'
+    compileOnly 'androidx.media3:media3-common:1.10.1'
     // Player.Listener and ExoPlayer, for the prerender first-frame detector.
-    compileOnly 'androidx.media3:media3-exoplayer:1.10.0'
+    compileOnly 'androidx.media3:media3-exoplayer:1.10.1'
+
+    // better_player_plus 1.2.1 asks for media3 1.10.0, which crashes the app
+    // when a playlist or segment fails to load while only some of a stream's
+    // qualities are selected — always so for a stream in both H.264 and H.265
+    // (https://github.com/androidx/media/issues/3161). Every module the engine
+    // uses is raised, since media3 modules must share one version. Remove once
+    // the engine itself asks for 1.10.1 or later.
+    constraints {
+        ['common', 'datasource', 'datasource-cronet', 'exoplayer', 'exoplayer-dash',
+         'exoplayer-hls', 'exoplayer-smoothstreaming', 'session', 'ui'].each {
+            implementation "androidx.media3:media3-$it:1.10.1"
+        }
+    }
 
     // Guards the private engine fields the first-frame detector reflects.
     testImplementation project(':better_player_plus')

@@ -62,6 +62,20 @@ void main() {
       }
     });
 
+    test('the app owns the player: the engine widget never disposes it', () {
+      // Left at the engine's `true`, the player was disposed when its view
+      // left the tree while the app still held the controller.
+      for (final built in <BetterPlayerConfiguration>[
+        buildBetterPlayerConfiguration(),
+        buildBetterPlayerConfiguration(
+          configuration: config(),
+          dataSource: source(loop: true),
+        ),
+      ]) {
+        expect(built.autoDispose, isFalse);
+      }
+    });
+
     test('null configuration and null data source fall back, never throw', () {
       final built = buildBetterPlayerConfiguration();
       expect(built.autoPlay, isFalse);

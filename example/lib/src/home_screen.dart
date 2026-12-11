@@ -9,6 +9,7 @@ import 'theme.dart';
 import 'watch_screen.dart';
 import 'widgets/cast_sheets.dart';
 import 'widgets/poster_card.dart';
+import 'widgets/preferred_language_settings.dart';
 import 'widgets/preload_badge.dart';
 import 'widgets/stream_form_sheet.dart';
 
@@ -248,6 +249,8 @@ class _HomeScreenState extends State<HomeScreen> {
           return CustomScrollView(
             slivers: [
               _buildAppBar(),
+              // An app setting, so it is here and not on each video.
+              const SliverToBoxAdapter(child: PreferredLanguageSettings()),
               if (_catalog.isEmpty)
                 SliverFillRemaining(
                   hasScrollBody: false,

@@ -15,8 +15,7 @@ static NSString *const kFastPixPipEnterNoSurface = @"no_surface";
 static NSString *const kFastPixPipEnterFailed = @"failed";
 
 #define FastPixPipLog(fmt, ...) \
-    do { NSLog(@"%@ " fmt, kFastPixPipLogTag, ##__VA_ARGS__); \
-         fprintf(stderr, "%s\n", [[NSString stringWithFormat:@"%@ " fmt, kFastPixPipLogTag, ##__VA_ARGS__] UTF8String]); } while (0) // TEMP-DIAG
+    NSLog(@"%@ " fmt, kFastPixPipLogTag, ##__VA_ARGS__)
 
 static BOOL _fpPipInstalled = NO;
 
@@ -652,8 +651,8 @@ static const NSInteger kFastPixSilenceChecks = 240;
 
 /// Replacement for `-[BetterPlayer observeValueForKeyPath:ofObject:change:context:]`.
 ///
-/// Only `rate`, and only while our PiP window is open. Everything else is
-/// passed straight through untouched.
+/// Only `rate`, and only while our PiP window is open, plus one correction to
+/// `playbackBufferEmpty`. Everything else is passed straight through untouched.
 ///
 /// The engine's own observer has a branch for exactly this case — it reports
 /// the viewer's play/pause from the PiP window and then `return`s, skipping the
@@ -685,10 +684,21 @@ static const NSInteger kFastPixSilenceChecks = 240;
 /// seek it stayed YES while the video played on, measured on device, so every
 /// pause in the window read as a stall and was resumed — the window flickered
 /// between paused and playing. `isPlaybackLikelyToKeepUp` stayed correct.
+///
+/// The correction: the engine reports "buffering started" on every change of
+/// `playbackBufferEmpty`, including the one where the buffer stops being empty.
+/// Arriving after "buffering ended", that left `isBuffering` true over a
+/// playing video. Only a buffer that is empty reaches the engine.
 - (void)fp_observeValueForKeyPath:(NSString *)keyPath
                          ofObject:(id)object
                            change:(NSDictionary *)change
                           context:(void *)context {
+    if ([keyPath isEqualToString:@"playbackBufferEmpty"] &&
+        [object isKindOfClass:AVPlayerItem.class] &&
+        !((AVPlayerItem *)object).isPlaybackBufferEmpty) {
+        return;
+    }
+
     // Ahead of every branch below: a refusal loop can run through any of them.
     if ([keyPath isEqualToString:@"rate"] &&
         [object isKindOfClass:AVPlayer.class] &&
@@ -720,12 +730,6 @@ static const NSInteger kFastPixSilenceChecks = 240;
             [self fp_observeValueForKeyPath:keyPath ofObject:object change:change context:context];
             return;
         }
-        // TEMP-DIAG
-        FastPixPipLog(@"DIAG rate=%.2f tcs=%ld wait=%@ empty=%d keepUp=%d t=%.2f",
-                      player.rate, (long)player.timeControlStatus,
-                      player.reasonForWaitingToPlay,
-                      item.isPlaybackBufferEmpty, item.isPlaybackLikelyToKeepUp,
-                      CMTimeGetSeconds(item.currentTime));
         if (player.rate == 0 && item != nil && !item.isPlaybackLikelyToKeepUp) {
             FastPixPipLog(@"window stalled; leaving recovery to the engine");
             [self fp_observeValueForKeyPath:keyPath ofObject:object change:change context:context];

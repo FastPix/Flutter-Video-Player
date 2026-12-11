@@ -61,6 +61,9 @@ public class FastPixVideoPlayerPlugin: NSObject, FlutterPlugin {
         registerPrerenderChannel(with: registrar)
         // Now Playing and the remote commands.
         FastPixNowPlaying.register(with: registrar)
+        // Device volume changes from the hardware buttons and system slider,
+        // for `FastPixVolumeDidChangeEvent`.
+        FastPixVolumeObserver.register(with: registrar)
     }
 
     // MARK: - Prerender
@@ -95,6 +98,15 @@ public class FastPixVideoPlayerPlugin: NSObject, FlutterPlugin {
                     if role != "prerender" { detector.restore(textureId: textureId) }
                 }
                 result(nil)
+            case "setForwardBuffer":
+                // The playing player's limit; see `fastPixPlayingForwardBuffer`.
+                guard let textureId,
+                      let seconds = (arguments?["seconds"] as? NSNumber)?.doubleValue,
+                      seconds >= 0 else {
+                    result(false)
+                    return
+                }
+                result(detector.setForwardBuffer(textureId: textureId, seconds: seconds))
             case "stopWatching":
                 if let textureId { detector.stop(textureId: textureId) }
                 result(nil)

@@ -11,12 +11,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_windowmanager_plus/flutter_windowmanager_plus.dart';
 import 'fastpix_prerender_manager.dart';
 import 'managers/fastpix_lifecycle_manager.dart';
+import 'managers/fastpix_manifest_subtitle_list_check.dart';
+import 'managers/fastpix_manifest_subtitle_recovery.dart';
+import 'managers/fastpix_manifest_subtitle_prefetcher.dart';
 import 'managers/fastpix_now_playing_manager.dart';
 import 'widgets/fastpix_player_slots.dart';
 import 'managers/fastpix_spritesheet_manager.dart';
+import 'managers/fastpix_volume_manager.dart';
 import 'models/valid_events.dart';
 import 'utils/fastpix_fairplay_bridge.dart';
 import 'utils/fastpix_aspect_ratio.dart';
+import 'utils/fastpix_preferred_track.dart';
+import 'utils/fastpix_subtitles_layout.dart';
+import 'utils/fastpix_sdk_version.dart';
+import 'utils/fastpix_buffering_guard.dart';
+import 'utils/fastpix_loop_seek_guard.dart';
 import 'utils/fastpix_prerender_channel.dart';
 
 // Custom-UI mechanism (additive). The managers, models, events, enum and cast
@@ -82,11 +91,13 @@ class FastPixPlayerController implements PlayerObserver {
   /// Add a listener for a specific event type
   void addEventListener(String eventType, FastPixPlayerEventListener listener) {
     _eventManager.addEventListener(eventType, listener);
+    _syncListenerWatchers();
   }
 
   /// Add a listener for all events
   void addGlobalListener(FastPixPlayerEventListener listener) {
     _eventManager.addGlobalListener(listener);
+    _syncListenerWatchers();
   }
 
   /// Remove a listener for a specific event type
@@ -95,21 +106,107 @@ class FastPixPlayerController implements PlayerObserver {
     FastPixPlayerEventListener listener,
   ) {
     _eventManager.removeEventListener(eventType, listener);
+    _syncListenerWatchers();
   }
 
   /// Remove a global listener
   void removeGlobalListener(FastPixPlayerEventListener listener) {
     _eventManager.removeGlobalListener(listener);
+    _syncListenerWatchers();
   }
 
   /// Remove all listeners for a specific event type
   void removeAllEventListeners(String eventType) {
     _eventManager.removeAllEventListeners(eventType);
+    _syncListenerWatchers();
   }
 
   /// Remove all listeners
   void removeAllListeners() {
     _eventManager.removeAllListeners();
+    _syncListenerWatchers();
+  }
+
+  /// Run the watchers behind events that must be polled only while something
+  /// listens for them, so a controller nobody listens to costs nothing.
+  void _syncListenerWatchers() {
+    _syncDeviceVolumeObserver();
+    _syncSubtitleCueWatch();
+  }
+
+  bool _isListenedTo(String eventType) =>
+      !_disposed &&
+      (_eventManager.hasListeners(eventType) ||
+          _eventManager.hasGlobalListeners());
+
+  /// Observe the device volume only while something listens for its event.
+  ///
+  /// The native observer starts with the first listener of any controller and
+  /// stops after the last.
+  void _syncDeviceVolumeObserver() {
+    _volumeManager.observeDeviceVolume(
+      _isListenedTo(FastPixPlayerEventTypes.fastPixVolumeDidChange),
+    );
+  }
+
+  // ---- Subtitle cue text (`subtitleCueChange`) ----
+
+  /// How often the text on screen is checked, as on iOS. The engine draws its
+  /// own captions from the same lines and position, so the two agree.
+  static const Duration _subtitleCueInterval = Duration(milliseconds: 100);
+
+  Timer? _subtitleCueTimer;
+
+  /// The text last reported; empty when none is showing.
+  String _lastSubtitleCue = '';
+
+  /// Check the subtitle text only while something listens for its event.
+  void _syncSubtitleCueWatch() {
+    final wanted = _isListenedTo(FastPixPlayerEventTypes.subtitleCueChange);
+    if (wanted == (_subtitleCueTimer != null)) return;
+    if (wanted) {
+      _subtitleCueTimer = Timer.periodic(
+        _subtitleCueInterval,
+        (_) => _checkSubtitleCue(),
+      );
+      _checkSubtitleCue();
+    } else {
+      _subtitleCueTimer?.cancel();
+      _subtitleCueTimer = null;
+      // A listener added later is told the text already showing.
+      _lastSubtitleCue = '';
+    }
+  }
+
+  /// Report the subtitle text at the current position when it has changed:
+  /// a new cue, the gap after one, subtitles turned off, or a new source.
+  void _checkSubtitleCue() {
+    if (_disposed) return;
+    final player = _betterPlayerController;
+    final position = player?.videoPlayerController?.value.position;
+    var text = '';
+    // The engine empties its lines when subtitles are turned off, and loads
+    // an in-manifest track's segments ahead of the position as it plays.
+    if (player != null && position != null) {
+      for (final line in player.subtitlesLines) {
+        final start = line.start;
+        final end = line.end;
+        if (start != null && end != null && start <= position && end >= position) {
+          text = (line.texts ?? const <String>[]).join('\n');
+          break;
+        }
+      }
+    }
+    if (text == _lastSubtitleCue) return;
+    _lastSubtitleCue = text;
+    _eventManager.emit(
+      FastPixSubtitleCueChangeEvent(
+        timestamp: DateTime.now(),
+        text: text,
+        position: position ?? Duration.zero,
+        languageCode: _subtitleManager.current?.language,
+      ),
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -126,7 +223,23 @@ class FastPixPlayerController implements PlayerObserver {
   // -------------------------------------------------------------------------
 
   late final FastPixPlaybackRateManager _rateManager =
-      FastPixPlaybackRateManager(() => _betterPlayerController, _eventManager);
+      FastPixPlaybackRateManager(
+        () => _betterPlayerController,
+        _eventManager,
+        // A paused player publishes no state of its own, so a speed menu
+        // reading playbackStateStream would show the old speed until resume.
+        onChanged: () {
+          if (!_disposed) _emitPlaybackState();
+        },
+      );
+  late final FastPixVolumeManager _volumeManager = FastPixVolumeManager(
+    () => _betterPlayerController,
+    _eventManager,
+  );
+
+  /// Abandons the wait in [_applyStoredPlaybackSettings] for a source that
+  /// has not loaded yet; null when nothing is waiting.
+  void Function()? _cancelSettingsWait;
   late final FastPixScrubController _scrubController = FastPixScrubController(
     seekTo,
     _eventManager,
@@ -141,6 +254,16 @@ class FastPixPlayerController implements PlayerObserver {
   );
   late final FastPixSubtitleTrackManager _subtitleManager =
       FastPixSubtitleTrackManager(() => _betterPlayerController, _eventManager);
+  // Fetches a segmented in-manifest subtitle again after a network drop.
+  late final FastPixManifestSubtitleRecovery _manifestSubtitles =
+      FastPixManifestSubtitleRecovery(() => _betterPlayerController);
+  // Downloads the whole selected in-manifest subtitle while the video plays,
+  // so captions keep showing after the network drops.
+  late final FastPixManifestSubtitlePrefetcher _manifestSubtitlePrefetch =
+      FastPixManifestSubtitlePrefetcher(() => _betterPlayerController);
+  // Lists in-manifest subtitle tracks the engine failed to read.
+  late final FastPixManifestSubtitleListCheck _manifestSubtitleList =
+      FastPixManifestSubtitleListCheck(() => _betterPlayerController);
   // Takes only the event bus now. It used to take the engine accessor and the
   // surface key as well, because it drove the engine's PiP and needed a
   // laid-out widget to anchor an iOS window. PiP is owned natively now, so the
@@ -257,11 +380,79 @@ class FastPixPlayerController implements PlayerObserver {
     // A retry that throws must say so: it runs unattended, so a swallowed
     // failure would look exactly like a video that simply never came back.
     unawaited(
-      loadPlaybackId(resume).catchError((Object error) {
+      _reloadKeepingSubtitle(resume).catchError((Object error) {
         debugPrint('FastPix: reloading $playbackId after the network '
             'returned failed: $error');
       }),
     );
+  }
+
+  /// The subtitle choice a reload of the same source is to put back, held
+  /// until the reloaded player has listed its tracks. A record so that "off"
+  /// (a null id) is a choice, distinct from having nothing to restore.
+  ({String? trackId})? _pendingSubtitleRestore;
+
+  /// Load [source] again — the same video, recovering from a failure — with
+  /// the subtitle the viewer had chosen.
+  ///
+  /// A reload builds a new engine player from the data source, which knows
+  /// only the subtitle selected at the start. A track the viewer turned on
+  /// afterwards lived in the failed player alone, so captions came back off
+  /// after every network drop. Only taken when the old player had listed its
+  /// tracks: before that there was no choice to keep, and the source's own
+  /// default is the right start.
+  Future<void> _reloadKeepingSubtitle(FastPixPlayerDataSource source) async {
+    final choice =
+        _subtitleTracksReady ? (trackId: getCurrentSubtitleTrack()?.id) : null;
+    await loadPlaybackId(source);
+    if (_disposed || choice == null) return;
+    // Another source loaded meanwhile has defaults of its own.
+    if (_dataSource?.playbackId != source.playbackId) return;
+    _pendingSubtitleRestore = choice;
+    // Tracks listed during the load are not announced again.
+    if (_subtitleTracksReady) _applyPendingSubtitleRestore();
+  }
+
+  void _applyPendingSubtitleRestore() {
+    final choice = _pendingSubtitleRestore;
+    if (choice == null) return;
+    final trackId = choice.trackId;
+    // Not listed yet — a track can be announced after the first list — so
+    // kept for the next announcement.
+    if (trackId != null &&
+        !_subtitleManager.getTracks().any((track) => track.id == trackId)) {
+      return;
+    }
+    _pendingSubtitleRestore = null;
+    // What the viewer had before the reload; a saved language must not
+    // replace it.
+    _subtitleChosenForSource = true;
+    // Already showing it — the source's default matched — so nothing to do.
+    if (getCurrentSubtitleTrack()?.id == trackId) return;
+    if (trackId == null) {
+      unawaited(disableSubtitles());
+      return;
+    }
+    for (final track in getSubtitleTracks()) {
+      if (track.id == trackId) {
+        unawaited(setSubtitleTrack(track));
+        return;
+      }
+    }
+  }
+
+  /// Whether [player]'s captions are drawn at their compact size: inline, on a
+  /// phone held in portrait, where the player is a short strip across the top
+  /// of the screen. Fullscreen keeps the engine's sizes. A PiP window scales
+  /// the inline player down as it was drawn, captions included, so it keeps
+  /// whatever the page had.
+  bool _subtitlesCompact(BetterPlayerController player) {
+    if (player.isFullScreen) return false;
+    if (_pipManager.isPipActiveOrPending) return true;
+    final view = WidgetsBinding.instance.platformDispatcher.implicitView;
+    if (view == null) return false;
+    final size = view.physicalSize / view.devicePixelRatio;
+    return size.height > size.width && size.shortestSide < 600;
   }
 
   /// The viewer played or paused from inside the Picture-in-Picture window.
@@ -273,7 +464,6 @@ class FastPixPlayerController implements PlayerObserver {
   /// them came from a branch keyed on its PiP controller, which this SDK no
   /// longer builds.
   void _handleWindowTransport(bool playing) {
-    debugPrint('DIAG window transport playing=$playing engine=$isPlaying'); // TEMP-DIAG
     if (_disposed) return;
     _handleTransportEvent(playing ? PlayerEvent.play : PlayerEvent.pause);
     _emitPlaybackState();
@@ -350,12 +540,17 @@ class FastPixPlayerController implements PlayerObserver {
   final StreamController<FastPixPlaybackState> _playbackStateController =
       StreamController<FastPixPlaybackState>.broadcast();
 
-  /// Whether the *Ready event for each track family has already fired for the
-  /// current source. Reset by [initialize]; flipped once the engine has parsed
-  /// tracks, so the ready signal is emitted exactly once per source.
+  /// Whether the *Ready event for quality and subtitles has already fired for
+  /// the current source. Reset by [initialize]. Audio and subtitle lists are
+  /// announced again whenever they change (see the lists below).
   bool _qualityTracksReady = false;
-  bool _audioTracksReady = false;
   bool _subtitleTracksReady = false;
+
+  /// The subtitle tracks last announced for this source.
+  List<FastPixSubtitleTrack>? _announcedSubtitleTracks;
+
+  /// The audio tracks last announced for this source.
+  List<FastPixAudioTrack>? _announcedAudioTracks;
 
   /// Continuous playback state for reactive UI binding (Feature 3).
   ///
@@ -402,8 +597,9 @@ class FastPixPlayerController implements PlayerObserver {
     return seekTo(target);
   }
 
-  /// Set the playback speed, clamped to [supportedPlaybackRates]' range rather
-  /// than throwing on an out-of-range value.
+  /// Set the playback speed to the closest of [supportedPlaybackRates], as the
+  /// FastPix Android player does: 1.2 plays at 1.25, 1.1 at 1.0, and anything
+  /// outside 0.25–2.0 at the nearest end.
   Future<void> setPlaybackRate(double rate) async {
     if (_betterPlayerController == null) {
       _emitCustomUiError(
@@ -421,6 +617,34 @@ class FastPixPlayerController implements PlayerObserver {
   /// The playback speeds a menu should offer.
   List<double> get supportedPlaybackRates =>
       FastPixPlaybackRateManager.supportedRates;
+
+  /// Step to the next supported speed; stops at 2.0x.
+  ///
+  /// Returns the speed applied. Before a source is loaded the speed is stored
+  /// and applied on load.
+  Future<double> incrementPlaybackRate() => _rateManager.increment();
+
+  /// Step to the previous supported speed; stops at 0.25x.
+  ///
+  /// Returns the speed applied. Before a source is loaded the speed is stored
+  /// and applied on load.
+  Future<double> decrementPlaybackRate() => _rateManager.decrement();
+
+  /// Reset the speed to 1.0x.
+  Future<void> resetPlaybackRate() => _rateManager.reset();
+
+  /// Mute if unmuted; restore the previous volume if muted, or 1.0 when there
+  /// is none.
+  ///
+  /// Changes the player volume only, never the device volume. Emits
+  /// [FastPixVolumeDidChangeEvent] with `isSystemChange: false`.
+  Future<void> toggleMute() => _volumeManager.toggleMute();
+
+  /// Whether the player volume is 0.
+  bool isMuted() => _volumeManager.isMuted;
+
+  /// The current player volume, 0.0 to 1.0.
+  double getCurrentVolume() => _volumeManager.volume;
 
   /// Enter fullscreen.
   void enterFullscreen() {
@@ -487,9 +711,22 @@ class FastPixPlayerController implements PlayerObserver {
   Duration get bufferedPosition => _bufferedPosition();
 
   /// Whether the engine is stalled waiting for data.
-  bool get isBuffering =>
-      _betterPlayerController?.videoPlayerController?.value.isBuffering ??
-      false;
+  ///
+  /// On iOS a playing video whose playhead has moved since the stall began is
+  /// not buffering, whatever the engine's flag says — see
+  /// [FastPixBufferingGuard].
+  bool get isBuffering {
+    final value = _betterPlayerController?.videoPlayerController?.value;
+    if (value == null) return false;
+    if (defaultTargetPlatform != TargetPlatform.iOS) return value.isBuffering;
+    return _bufferingGuard.isBuffering(
+      engineBuffering: value.isBuffering,
+      isPlaying: value.isPlaying,
+      position: getCurrentPosition() ?? Duration.zero,
+    );
+  }
+
+  final FastPixBufferingGuard _bufferingGuard = FastPixBufferingGuard();
 
   /// A one-shot snapshot of the current playback state.
   FastPixPlaybackState get playbackState => _buildPlaybackState();
@@ -621,8 +858,19 @@ class FastPixPlayerController implements PlayerObserver {
   FastPixAudioTrack? getCurrentAudioTrack() => _audioManager.current;
 
   /// Switch to a specific audio track.
-  Future<void> setAudioTrack(FastPixAudioTrack track) =>
-      _audioManager.setTrack(track);
+  ///
+  /// When it cannot, `audioTrackFailed` is emitted with the reason, as iOS's
+  /// `onAudioTrackFailed(error:)`: [FastPixTrackError.playerNotReady] before
+  /// a video is loaded, [FastPixTrackError.noTracksAvailable] for a video
+  /// with no audio tracks, [FastPixTrackError.trackNotFound] for a track this
+  /// video does not have, [FastPixTrackError.switchingFailed] when the player
+  /// refused it. Never a playback failure: the video plays on.
+  Future<void> setAudioTrack(FastPixAudioTrack track) async {
+    // The viewer's choice for this video: the saved language no longer
+    // applies to it.
+    _audioChosenForSource = true;
+    _reportAudioFailure(await _audioManager.setTrack(track));
+  }
 
   /// Available subtitle tracks (excluding the "off" entry).
   List<FastPixSubtitleTrack> getSubtitleTracks() =>
@@ -632,11 +880,216 @@ class FastPixPlayerController implements PlayerObserver {
   FastPixSubtitleTrack? getCurrentSubtitleTrack() => _subtitleManager.current;
 
   /// Switch to a specific subtitle track.
-  Future<void> setSubtitleTrack(FastPixSubtitleTrack track) =>
-      _subtitleManager.setTrack(track);
+  ///
+  /// When it cannot, `subtitlesLoadedFailed` is emitted with the reason, as
+  /// iOS's and Android's `onSubtitlesLoadedFailed(error:)`, with the reasons
+  /// of [setAudioTrack].
+  Future<void> setSubtitleTrack(FastPixSubtitleTrack track) async {
+    // The viewer's choice replaces one still waiting to be restored.
+    _pendingSubtitleRestore = null;
+    _subtitleChosenForSource = true;
+    _reportSubtitleFailure(await _subtitleManager.setTrack(track));
+  }
 
-  /// Turn subtitles off.
-  Future<void> disableSubtitles() => _subtitleManager.disable();
+  /// Turn subtitles off. Before a video is loaded, `subtitlesLoadedFailed`
+  /// is emitted with [FastPixTrackError.playerNotReady].
+  Future<void> disableSubtitles() async {
+    _pendingSubtitleRestore = null;
+    _subtitleChosenForSource = true;
+    _reportSubtitleFailure(await _subtitleManager.disable());
+  }
+
+  /// Emit `audioTrackFailed`, as iOS's `onAudioTrackFailed(error:)`. Null
+  /// means the switch happened.
+  void _reportAudioFailure(FastPixTrackError? error) {
+    if (error == null || _disposed) return;
+    _eventManager.emit(
+      FastPixAudioTrackFailedEvent(timestamp: DateTime.now(), error: error),
+    );
+  }
+
+  /// Emit `subtitlesLoadedFailed`, as iOS's and Android's
+  /// `onSubtitlesLoadedFailed(error:)`. Null means the switch happened.
+  void _reportSubtitleFailure(FastPixTrackError? error) {
+    if (error == null || _disposed) return;
+    _eventManager.emit(
+      FastPixSubtitlesLoadedFailedEvent(
+        timestamp: DateTime.now(),
+        error: error,
+      ),
+    );
+  }
+
+  // ---- Saved audio and subtitle language (per player) ----
+
+  /// This player's languages, as on iOS and Android: kept for every video it
+  /// plays. An app that wants one setting everywhere gives it to each player
+  /// it creates.
+  String? _preferredAudioLanguage;
+  String? _preferredSubtitleLanguage;
+
+  /// Whether a track was chosen for the current video — by the app, or put
+  /// back after a reload — which a saved language never overrides.
+  bool _audioChosenForSource = false;
+  bool _subtitleChosenForSource = false;
+
+  /// Whether the SDK has made this video's starting audio selection. The
+  /// engine records its first track as current on its own, before the
+  /// platform player can apply it, so that record cannot tell.
+  bool _initialAudioApplied = false;
+
+  /// Whether the SDK has made this video's starting subtitle selection.
+  bool _initialSubtitleApplied = false;
+
+  /// Whether this player starts every video with subtitles off.
+  bool _subtitlesOffByDefault = false;
+
+  /// Save the audio language this player starts every video in, as iOS's
+  /// `setPreferredAudioTrack(_:)`.
+  ///
+  /// [languageName] is matched case-insensitively against each track's label
+  /// ("English") or language code ("en"; "en" also finds "en-US"). Applied to
+  /// each video this player loads as its tracks become available, and at once
+  /// to the current one, unless an audio track was already chosen for it with
+  /// [setAudioTrack]. A video with no matching track starts on its
+  /// `DEFAULT=YES` track, or else its first, as on Android. Null clears it;
+  /// the current video keeps the track it is playing.
+  void setPreferredAudioTrack(String? languageName) {
+    _preferredAudioLanguage = languageName;
+    _applyPreferredAudioTrack();
+  }
+
+  /// Save the subtitle language this player starts every video in, as iOS's
+  /// `setPreferredSubtitleTrack(_:)`.
+  ///
+  /// Matched and applied like [setPreferredAudioTrack], never over a choice
+  /// made for the current video with [setSubtitleTrack],
+  /// [setSubtitleTrackById] or [disableSubtitles]. A video with no matching
+  /// track starts on its `DEFAULT=YES` track, else its first, as the web
+  /// player does. Null clears it; the current video
+  /// keeps what it is showing.
+  void setPreferredSubtitleTrack(String? languageName) {
+    _preferredSubtitleLanguage = languageName;
+    _applyPreferredSubtitleTrack();
+  }
+
+  /// Start every video this player loads with subtitles off, as the web
+  /// player's `disable-hidden-captions`. The viewer can still turn subtitles
+  /// on. Takes effect from
+  /// the next video; false goes back to the starting rule of
+  /// [setPreferredSubtitleTrack].
+  void setSubtitlesOffByDefault(bool off) {
+    _subtitlesOffByDefault = off;
+  }
+
+  /// The audio track a video starts on, as Android's
+  /// `decideAutoAudioSelection`: the saved language, else the manifest's
+  /// `DEFAULT=YES` track, else the first. Selected by the SDK rather than left
+  /// to ExoPlayer or AVPlayer, so the track that plays is the one
+  /// [getCurrentAudioTrack] and `isSelected` report.
+  void _applyPreferredAudioTrack() {
+    if (_disposed || _audioChosenForSource) return;
+    // Android ignores an audio switch before the player is prepared; the
+    // track readiness check applies it once it is.
+    if (!(_betterPlayerController?.isVideoInitialized() ?? false)) return;
+    final tracks = _audioManager.getTracks();
+    if (tracks.isEmpty) return;
+    final preferred = _preferredAudioLanguage;
+    final saved = preferred == null
+        ? null
+        : fastPixPreferredTrack<FastPixAudioTrack>(
+          tracks,
+          preferred,
+          label: (t) => t.label,
+          language: (t) => t.language,
+        );
+    if (_initialAudioApplied) {
+      // Later lists, or a language saved mid-video: only a saved match
+      // switches; the track playing is otherwise kept.
+      if (saved == null || saved == _audioManager.current) return;
+      unawaited(_audioManager.setTrack(saved));
+      return;
+    }
+    _initialAudioApplied = true;
+    // Selected even when the engine already names it: its own pick of the
+    // first track was made before the platform player could apply it.
+    unawaited(
+      _audioManager.setTrack(
+        saved ??
+            tracks.firstWhere((t) => t.isDefault, orElse: () => tracks.first),
+      ),
+    );
+  }
+
+  /// The subtitle a video starts on: off when [setSubtitlesOffByDefault],
+  /// else the saved language, else the manifest's `DEFAULT=YES` track, else
+  /// the first, as the web player does. Made once the engine has finished listing the tracks,
+  /// so a late in-manifest track is not passed over, and called again with
+  /// every new list, where only a saved language switches.
+  void _applyPreferredSubtitleTrack() {
+    if (_disposed || _subtitleChosenForSource) return;
+    // A reload is putting back what the viewer had; that wins.
+    if (_pendingSubtitleRestore != null) return;
+    // The engine makes its own pick when the list is complete, which would
+    // replace one made before.
+    if (!_subtitleListSettled()) return;
+    final tracks = _subtitleManager.getTracks();
+    final current = _subtitleManager.current;
+    final preferred = _preferredSubtitleLanguage;
+    final saved = preferred == null
+        ? null
+        : fastPixPreferredTrack<FastPixSubtitleTrack>(
+          tracks,
+          preferred,
+          label: (t) => t.label,
+          language: (t) => t.language,
+        );
+    if (_initialSubtitleApplied) {
+      // Later lists, or a language saved mid-video: only a saved match
+      // switches; what is showing is otherwise kept.
+      if (_subtitlesOffByDefault || saved == null || saved == current) return;
+      unawaited(_subtitleManager.setTrack(saved));
+      return;
+    }
+    _initialSubtitleApplied = true;
+    if (_subtitlesOffByDefault) {
+      // The engine showed the manifest's DEFAULT=YES track.
+      if (current != null) unawaited(_subtitleManager.disable());
+      return;
+    }
+    if (tracks.isEmpty) return;
+    final start = saved ??
+        tracks.firstWhere((t) => t.isDefault, orElse: () => tracks.first);
+    if (start == current) return;
+    unawaited(_subtitleManager.setTrack(start));
+  }
+
+  /// Select the subtitle track whose [FastPixSubtitleTrack.id] is [trackId].
+  ///
+  /// When no listed track has that id, `subtitlesLoadedFailed` is emitted
+  /// with [FastPixTrackError.trackNotFound]
+  /// ([FastPixTrackError.playerNotReady] before a video is loaded,
+  /// [FastPixTrackError.noTracksAvailable] for a video with no subtitles),
+  /// and nothing changes.
+  Future<void> setSubtitleTrackById(String trackId) async {
+    if (_betterPlayerController == null) {
+      _reportSubtitleFailure(FastPixTrackError.playerNotReady);
+      return;
+    }
+    final tracks = _subtitleManager.getTracks();
+    if (tracks.isEmpty) {
+      _reportSubtitleFailure(FastPixTrackError.noTracksAvailable);
+      return;
+    }
+    for (final track in tracks) {
+      if (track.id == trackId) {
+        _subtitleChosenForSource = true;
+        _reportSubtitleFailure(await _subtitleManager.setTrack(track));
+        return;
+      }
+    }
+    _reportSubtitleFailure(FastPixTrackError.trackNotFound);
+  }
 
   // ---- Feature 5: Chromecast control ----
 
@@ -835,10 +1288,59 @@ class FastPixPlayerController implements PlayerObserver {
     return target;
   }
 
+  // ---- Track watch: apply the saved languages before the first frame ----
+
+  /// How often the tracks are checked while a video loads, and for how long
+  /// at most. The progress tick runs only during playback, every 500 ms, so
+  /// on its own a saved language reached an autoplaying video only after it
+  /// had started in its default track, and a paused one not until play.
+  static const Duration _trackWatchInterval = Duration(milliseconds: 100);
+  static const Duration _trackWatchLimit = Duration(seconds: 20);
+
+  Timer? _trackWatch;
+
+  void _startTrackWatch() {
+    _stopTrackWatch();
+    final started = DateTime.now();
+    _trackWatch = Timer.periodic(_trackWatchInterval, (_) {
+      if (_disposed ||
+          DateTime.now().difference(started) > _trackWatchLimit) {
+        _stopTrackWatch();
+        return;
+      }
+      _detectTrackReadiness();
+      if (_tracksSettled()) _stopTrackWatch();
+    });
+  }
+
+  void _stopTrackWatch() {
+    _trackWatch?.cancel();
+    _trackWatch = null;
+  }
+
+  /// Whether both families are known: the engine has finished reading the
+  /// manifest (its subtitle list ends with the "off" entry it adds then) and
+  /// the platform player is prepared, so audio has been announced if the
+  /// video has any. Later changes still arrive through the progress tick.
+  bool _tracksSettled() =>
+      _subtitleListSettled() &&
+      (_betterPlayerController?.isVideoInitialized() ?? false);
+
+  /// Whether the engine has finished reading the manifest: its subtitle list
+  /// ends with the "off" entry it adds then.
+  bool _subtitleListSettled() =>
+      _betterPlayerController?.betterPlayerSubtitlesSourceList.any(
+        (source) => source.type == BetterPlayerSubtitlesSourceType.none,
+      ) ??
+      false;
+
   /// Emit the *Ready events once, the first tick after the engine has parsed
   /// each track family. Cheap: the `hasTracks` checks are list-empty tests.
   void _detectTrackReadiness() {
-    if (!_qualityTracksReady && _qualityManager.hasTracks) {
+    // Quality and audio wait for the prepared platform player, as they did
+    // when only the progress tick ran this: a selection made before is lost.
+    final prepared = _betterPlayerController?.isVideoInitialized() ?? false;
+    if (!_qualityTracksReady && _qualityManager.hasTracks && prepared) {
       _qualityTracksReady = true;
       _eventManager.emit(
         FastPixQualityLevelsReadyEvent(
@@ -847,21 +1349,59 @@ class FastPixPlayerController implements PlayerObserver {
         ),
       );
     }
-    if (!_audioTracksReady && _audioManager.hasTracks) {
-      _audioTracksReady = true;
-      _eventManager.emit(
-        FastPixAudioTracksReadyEvent(
-          timestamp: DateTime.now(),
-          tracks: _audioManager.getTracks(),
-        ),
-      );
+    // Android ignores an audio switch until it has track info, so a saved
+    // language applied earlier would be lost. Announced again whenever the
+    // list changes, as iOS's `onAudioTracksUpdated`.
+    if (prepared && _audioManager.hasTracks) {
+      final audioTracks = _audioManager.getTracks();
+      if (!listEquals(audioTracks, _announcedAudioTracks)) {
+        _announcedAudioTracks = audioTracks;
+        _eventManager.emit(
+          FastPixAudioTracksReadyEvent(
+            timestamp: DateTime.now(),
+            tracks: audioTracks,
+          ),
+        );
+        _applyPreferredAudioTrack();
+      }
     }
-    if (!_subtitleTracksReady && _subtitleManager.hasTracks) {
+    _manifestSubtitleList.check();
+    // Announced again whenever the list changes: in-manifest tracks are
+    // listed only after the engine has read the manifest — later still on a
+    // weak network, or when the list check above
+    // puts back ones it failed to read. A menu told only the first list never
+    // offered the manifest's tracks.
+    final subtitleTracks = _subtitleManager.getTracks();
+    if (subtitleTracks.isNotEmpty &&
+        !listEquals(subtitleTracks, _announcedSubtitleTracks)) {
       _subtitleTracksReady = true;
+      _announcedSubtitleTracks = subtitleTracks;
       _eventManager.emit(
         FastPixSubtitleTracksReadyEvent(
           timestamp: DateTime.now(),
-          tracks: _subtitleManager.getTracks(),
+          tracks: subtitleTracks,
+        ),
+      );
+      _manifestSubtitles.reconcile();
+      _applyPendingSubtitleRestore();
+      _applyPreferredSubtitleTrack();
+    } else if (!_initialSubtitleApplied && _subtitleListSettled()) {
+      // The list was complete before the engine said so: no new list to
+      // trigger the starting pick.
+      _applyPreferredSubtitleTrack();
+    }
+    if (subtitleTracks.isEmpty &&
+        _announcedSubtitleTracks == null &&
+        _subtitleListSettled()) {
+      // A video with no subtitles, as Android's `onSubtitlesLoaded([])`: an
+      // empty list once the engine has read the manifest, not a failure.
+      // [_subtitleTracksReady] stays false, so a reload has no "off" to put
+      // back, and a list that arrives later is announced as usual.
+      _announcedSubtitleTracks = const <FastPixSubtitleTrack>[];
+      _eventManager.emit(
+        FastPixSubtitleTracksReadyEvent(
+          timestamp: DateTime.now(),
+          tracks: const <FastPixSubtitleTrack>[],
         ),
       );
     }
@@ -1708,7 +2248,6 @@ class FastPixPlayerController implements PlayerObserver {
     final manager = FastPixPrerenderManager.instance;
     final outgoing = _betterPlayerController;
     final incoming = claim.engine;
-    final volume = outgoing?.videoPlayerController?.value.volume ?? 1.0;
 
     // Silent at once, and deaf: its pause must not read as the viewer's.
     if (outgoing != null) {
@@ -1741,8 +2280,9 @@ class FastPixPlayerController implements PlayerObserver {
     // The outgoing frame stays until the incoming one replaces it.
     _betterPlayerController = incoming;
     unawaited(incoming.setLooping(dataSource.loop));
-    await incoming.setVolume(volume);
-    await _rateManager.setRate(_rateManager.rate);
+    // Never holds up the swap: a prerendered player is ready, so this applies
+    // at once.
+    unawaited(_applyStoredPlaybackSettings(incoming));
 
     await _activateEngine(
       dataSource,
@@ -1844,7 +2384,7 @@ class FastPixPlayerController implements PlayerObserver {
     manager.completeClaim(claim);
     // Forgotten, not announced: it is mounted afresh on the normal path.
     unawaited(manager.setRole(incoming, FastPixPrerenderRole.released));
-    unawaited(incoming.setVolume(1));
+    unawaited(_volumeManager.applyTo(incoming));
     // Listening again, so the normal path's release is the usual one.
     outgoing?.addEventsListener(_onPlayerEvent);
     return (done: false, adopt: incoming);
@@ -2047,6 +2587,9 @@ class FastPixPlayerController implements PlayerObserver {
     if (_disposed) return;
 
     final betterPlayerDataSource = dataSource.toBetterPlayerDataSource();
+    // The master names every subtitle track; kept so the menu can list them
+    // all even if the network drops before the engine reads each one.
+    unawaited(_manifestSubtitleList.prime(betterPlayerDataSource));
     final betterPlayerConfiguration = _createBetterPlayerConfiguration();
     final startAt = _startPositionOf(dataSource);
     // A warmed player is already past the manifest fetch, the DRM licence and
@@ -2089,6 +2632,8 @@ class FastPixPlayerController implements PlayerObserver {
     }
 
     _betterPlayerController = player;
+    // The viewer's speed and volume, not the engine's defaults.
+    unawaited(_applyStoredPlaybackSettings(player));
     if (preloaded != null) {
       _adoptPreloadedController(preloaded, betterPlayerConfiguration, startAt);
     } else if (startAt != null) {
@@ -2139,7 +2684,21 @@ class FastPixPlayerController implements PlayerObserver {
     // Both branches above replaced the player, so any fullscreen overlay the
     // host registered is still pointing at the previous one.
     _rebindFullscreenOverlay();
+    // An adopted player is already playing and may send no event for a while.
+    _bindPositionFeed();
+    // Its captions are sized for where it is drawn, which only this
+    // controller knows.
+    final subtitles = player.betterPlayerConfiguration.subtitlesConfiguration;
+    if (subtitles is FastPixSubtitlesConfiguration) {
+      subtitles.isCompact = () => _subtitlesCompact(player);
+    }
     _setupEventListeners();
+    // The saved languages apply as soon as the tracks are known, before the
+    // first frame, rather than on the first progress tick of playback.
+    _startTrackWatch();
+    // A controller initialized again after disposal, or with listeners added
+    // through [eventManager] directly, starts observing here.
+    _syncListenerWatchers();
     _lifecycleManager.attach();
     // Hold the playback audio category from the start of every source, not
     // only when PiP opens, and through our own plugin rather than the engine's
@@ -2184,6 +2743,11 @@ class FastPixPlayerController implements PlayerObserver {
     fastPixFullscreenOverlays[player] = null;
     player.dispose(forceDispose: true);
     _betterPlayerController = null;
+    // All three describe the player just released.
+    _unbindPositionFeed();
+    _stopLoopSeekWatch();
+    _loopSeekGuard.reset();
+    _bufferingGuard.reset();
   }
 
   /// Everything that describes the source being replaced, cleared in one place.
@@ -2237,8 +2801,20 @@ class FastPixPlayerController implements PlayerObserver {
     _lastTransportKind = null;
     _transportFlipStreak = 0;
     _qualityTracksReady = false;
-    _audioTracksReady = false;
     _subtitleTracksReady = false;
+    _announcedSubtitleTracks = null;
+    _announcedAudioTracks = null;
+    // A choice made for the previous video does not hold for this one: it
+    // starts in the saved languages again.
+    _audioChosenForSource = false;
+    _subtitleChosenForSource = false;
+    _initialAudioApplied = false;
+    _initialSubtitleApplied = false;
+    // The next source's load starts its own.
+    _stopTrackWatch();
+    // A choice kept across a reload is set after the reload's own reset, so
+    // this clears only one meant for a source that has since been replaced.
+    _pendingSubtitleRestore = null;
   }
 
   /// Close the previous source's metrics session and open one for [dataSource].
@@ -2287,9 +2863,7 @@ class FastPixPlayerController implements PlayerObserver {
                   dataSource.url,
                   video?.thumbnailUrl ?? na,
                 ),
-                // Kept in step with `version:` in pubspec.yaml by hand — the two are
-                // reported separately and drift silently.
-                playerData: PlayerData("fastpix-player", "1.1.0"),
+                playerData: PlayerData("fastpix-player", fastPixSdkVersion),
                 customData:
                     customData
                         ?.map((element) => CustomData(value: element))
@@ -2432,6 +3006,89 @@ class FastPixPlayerController implements PlayerObserver {
       unawaited(_startFrom(controller, startAt, play: configuration.autoPlay));
     } else if (configuration.autoPlay) {
       unawaited(controller.play());
+    }
+  }
+
+  /// Apply the stored playback speed and volume to [player], a new source.
+  ///
+  /// Both belong to the controller, not to a source, so a playlist next or
+  /// previous, an automatic advance and a new `setDataSource` keep them.
+  /// Nothing is emitted: neither has changed.
+  ///
+  /// The volume is set at once as well, so a muted viewer hears nothing while
+  /// the player starts — the engine applies a volume set before it is created.
+  /// The engine applies no speed until it is set on a ready player, so both
+  /// are applied again once [player] is initialized.
+  Future<void> _applyStoredPlaybackSettings(
+    BetterPlayerController player,
+  ) async {
+    bool current() => !_disposed && identical(_betterPlayerController, player);
+    // A previous source still waiting to load is abandoned: it never will, and
+    // its listener must not stay on a discarded player.
+    _cancelSettingsWait?.call();
+    try {
+      final loading = player.videoPlayerController?.value.initialized != true;
+      if (loading && !await _applyVolumeUntilReady(player)) return;
+      if (!current()) return;
+      await _rateManager.applyTo(player);
+      if (!current()) return;
+      await _volumeManager.applyTo(player);
+      if (!current()) return;
+      await _limitForwardBuffer(player, current);
+    } catch (_) {
+      // A player released while this ran. Speed and volume are never a
+      // playback error.
+    }
+  }
+
+  /// On iOS, keep [player] - the playing one, its source initialized - to
+  /// [fastPixPlayingForwardBuffer] ahead, so a lower quality shows within
+  /// seconds instead of after most of the video. Each source is a new native
+  /// item, which starts unlimited, so this runs for every one. Its view can
+  /// mount just after initialization, so a miss is retried once.
+  Future<void> _limitForwardBuffer(
+    BetterPlayerController player,
+    bool Function() current,
+  ) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    final textureId = fastPixEngineTextureId(player);
+    if (textureId == null) return;
+    if (await fastPixSetForwardBuffer(textureId, fastPixPlayingForwardBuffer)) {
+      return;
+    }
+    await Future<void>.delayed(const Duration(seconds: 1));
+    if (!current()) return;
+    await fastPixSetForwardBuffer(textureId, fastPixPlayingForwardBuffer);
+  }
+
+  /// Apply the stored volume to [player], still loading, and wait until it is
+  /// initialized: true once it is, false if it failed or the wait was
+  /// abandoned through [_cancelSettingsWait] (a newer source, or disposal).
+  Future<bool> _applyVolumeUntilReady(BetterPlayerController player) async {
+    final settled = Completer<bool>();
+    void onEvent(BetterPlayerEvent event) {
+      if (settled.isCompleted) return;
+      final type = event.betterPlayerEventType;
+      if (type == BetterPlayerEventType.initialized) {
+        settled.complete(true);
+      } else if (type == BetterPlayerEventType.exception) {
+        settled.complete(false);
+      }
+    }
+
+    void cancel() {
+      if (!settled.isCompleted) settled.complete(false);
+    }
+
+    // Listening before anything is awaited, so the event is never missed.
+    player.addEventsListener(onEvent);
+    _cancelSettingsWait = cancel;
+    try {
+      await _volumeManager.applyTo(player);
+      return await settled.future;
+    } finally {
+      player.removeEventsListener(onEvent);
+      if (identical(_cancelSettingsWait, cancel)) _cancelSettingsWait = null;
     }
   }
 
@@ -2952,13 +3609,22 @@ class FastPixPlayerController implements PlayerObserver {
 
   void _onPlayerEvent(BetterPlayerEvent event) {
     if (_disposed) return;
+    _bindPositionFeed();
     switch (event.betterPlayerEventType) {
       case BetterPlayerEventType.play:
         _handleTransportEvent(PlayerEvent.play);
         break;
 
+      case BetterPlayerEventType.setVolume:
+        // Includes the default controls' mute button and volume slider, which
+        // call the engine directly: the volume state follows them.
+        final level = event.parameters?['volume'];
+        if (level is num) _volumeManager.onEngineVolume(level.toDouble());
+        break;
+
       case BetterPlayerEventType.progress:
         _handleProgressTick();
+        _manifestSubtitlePrefetch.reconcile();
         break;
 
       case BetterPlayerEventType.finished:
@@ -2974,6 +3640,7 @@ class FastPixPlayerController implements PlayerObserver {
         break;
 
       case BetterPlayerEventType.bufferingStart:
+        _bufferingGuard.onBufferingStart(getCurrentPosition() ?? Duration.zero);
         _tryDispatch(
           PlayerEvent.buffering,
           () => FastPixPlayerBufferingEvent(timestamp: DateTime.now()),
@@ -2993,7 +3660,6 @@ class FastPixPlayerController implements PlayerObserver {
         break;
 
       case BetterPlayerEventType.pause:
-        debugPrint('DIAG engine pause event pip=${_pipManager.isPipActiveOrPending}'); // TEMP-DIAG
         _handleTransportEvent(PlayerEvent.pause);
         break;
 
@@ -3020,6 +3686,13 @@ class FastPixPlayerController implements PlayerObserver {
         _handlePlaybackException(event);
         break;
 
+      // Every way a subtitle gets selected — the API, the engine's own menu,
+      // the default at start — ends here.
+      case BetterPlayerEventType.changedSubtitles:
+        _manifestSubtitles.reconcile();
+        _manifestSubtitlePrefetch.reconcile();
+        break;
+
       // Picture-in-Picture is no longer sourced from the engine. Its
       // `pipStart`/`pipStop` only ever fire from its own PiP paths, and this
       // SDK does not use them — PiP state arrives on the SDK's own channel
@@ -3044,7 +3717,6 @@ class FastPixPlayerController implements PlayerObserver {
 
   /// Play the video
   Future<void> play() async {
-    debugPrint('DIAG play() pip=${_pipManager.isPipActiveOrPending}\n${StackTrace.current.toString().split('\n').take(6).join('\n')}'); // TEMP-DIAG
     if (await _reloadFailedSource()) return;
     await _betterPlayerController?.play();
   }
@@ -3066,7 +3738,7 @@ class FastPixPlayerController implements PlayerObserver {
     final position = getCurrentPosition() ?? Duration.zero;
     debugPrint('FastPix: play on a failed player — reloading '
         '${source.playbackId}');
-    await loadPlaybackId(
+    await _reloadKeepingSubtitle(
       position > Duration.zero ? source.copyWith(startAt: position) : source,
     );
     if (_disposed) return true;
@@ -3081,33 +3753,153 @@ class FastPixPlayerController implements PlayerObserver {
 
   /// Pause the video
   Future<void> pause() async {
-    debugPrint('DIAG pause() pip=${_pipManager.isPipActiveOrPending}\n${StackTrace.current.toString().split('\n').take(6).join('\n')}'); // TEMP-DIAG
     await _betterPlayerController?.pause();
   }
 
   /// Seek to a specific position
   Future<void> seekTo(Duration position) async {
-    debugPrint('DIAG seekTo($position) playing=$isPlaying pip=${_pipManager.isPipActiveOrPending}'); // TEMP-DIAG
-    await _betterPlayerController?.seekTo(position);
-    debugPrint('DIAG seekTo done playing=$isPlaying'); // TEMP-DIAG
+    final player = _betterPlayerController;
+    if (player != null) {
+      // The engine reports the target clamped to the media, so the guard
+      // watches for exactly that.
+      final duration = getTotalDuration();
+      var target = position < Duration.zero ? Duration.zero : position;
+      if (duration != null && target > duration) target = duration;
+      final looping = _dataSource?.loop ?? false;
+      _loopSeekGuard.onSeek(
+        target,
+        looping: looping,
+        from: getCurrentPosition(),
+      );
+      _bufferingGuard.reset();
+      if (looping) _startLoopSeekWatch();
+    }
+    await player?.seekTo(position);
   }
 
   /// Set volume (0.0 to 1.0)
+  ///
+  /// 0 mutes and anything above it unmutes, so [isMuted] follows. The volume
+  /// is kept on the next source.
+  ///
+  /// A value outside 0.0–1.0 is clamped first — the engine throws on one — so
+  /// the player, both volume events and [getCurrentVolume] report the same
+  /// level. NaN is ignored.
   Future<void> setVolume(double volume) async {
-    await _betterPlayerController?.setVolume(volume);
+    if (volume.isNaN) return;
+    final clamped = volume.clamp(0.0, 1.0).toDouble();
 
     // Emit volume changed event
     _eventManager.emit(
       FastPixPlayerVolumeChangedEvent(
         timestamp: DateTime.now(),
-        volume: volume,
+        volume: clamped,
       ),
     );
+    await _volumeManager.setVolume(clamped);
   }
 
   /// Get current position
+  ///
+  /// After a seek on a looping source this is the real playhead once the video
+  /// has looped, not the seek target the engine goes on reporting — see
+  /// [FastPixLoopSeekGuard].
   Duration? getCurrentPosition() {
-    return _betterPlayerController?.videoPlayerController?.value.position;
+    final reported =
+        _betterPlayerController?.videoPlayerController?.value.position;
+    if (reported == null) return null;
+    return _loopSeekGuard.positionFor(reported);
+  }
+
+  /// The engine player whose position [_onPositionFeed] is listening to.
+  ValueNotifier<VideoPlayerValue>? _positionFeedSource;
+  Duration? _positionFeedLast;
+
+  /// Publish the playhead to [playbackStateStream] as often as the engine
+  /// reads it (every 300 ms), not only on its progress events.
+  ///
+  /// Progress events are held to one per 500 ms (`better_player_controller`),
+  /// so with a 300 ms read they arrive about every 600 ms: a seekbar stopped
+  /// up to 0.9 s short of the end and stayed there after the video looped.
+  /// Only the snapshot is published here; the progress tick still does the
+  /// heavier work — Now Playing, background audio, Picture-in-Picture.
+  ///
+  /// Rebinds whenever the engine player changes: a cold player creates its
+  /// platform player only once the source is set up.
+  void _bindPositionFeed() {
+    final video = _betterPlayerController?.videoPlayerController;
+    if (identical(video, _positionFeedSource)) return;
+    _unbindPositionFeed();
+    if (video == null) return;
+    _positionFeedSource = video;
+    video.addListener(_onPositionFeed);
+  }
+
+  void _unbindPositionFeed() {
+    _positionFeedSource?.removeListener(_onPositionFeed);
+    _positionFeedSource = null;
+    _positionFeedLast = null;
+  }
+
+  void _onPositionFeed() {
+    if (_disposed || _scrubController.isScrubbing) return;
+    final position = getCurrentPosition();
+    if (position == null || position == _positionFeedLast) return;
+    _positionFeedLast = position;
+    if (_playbackStateController.isClosed) return;
+    _playbackStateController.add(_buildPlaybackState());
+  }
+
+  final FastPixLoopSeekGuard _loopSeekGuard = FastPixLoopSeekGuard();
+  bool _loopSeekReadInFlight = false;
+  Timer? _loopSeekWatch;
+
+  /// How often the real playhead is read while a looping source's seek target
+  /// is watched. Its own timer rather than the engine's progress ticks, which
+  /// come every 500 ms at best, so the bar reaches the start while the loop is
+  /// still buffering there.
+  static const Duration _loopSeekWatchInterval = Duration(milliseconds: 200);
+
+  void _startLoopSeekWatch() {
+    _loopSeekWatch ??= Timer.periodic(
+      _loopSeekWatchInterval,
+      (_) => _checkLoopSeek(),
+    );
+  }
+
+  void _stopLoopSeekWatch() {
+    _loopSeekWatch?.cancel();
+    _loopSeekWatch = null;
+  }
+
+  /// Read the real playhead while the engine is still reporting a looping
+  /// source's seek target, and publish at once when the correction starts or
+  /// stops. Stops watching once there is nothing left to correct.
+  void _checkLoopSeek() {
+    final video = _betterPlayerController?.videoPlayerController;
+    if (_disposed || video == null) return _stopLoopSeekWatch();
+    if (_loopSeekReadInFlight) return;
+    if (!_loopSeekGuard.needsRealPosition(video.value.position)) {
+      return _stopLoopSeekWatch();
+    }
+    final generation = _loopSeekGuard.generation;
+    _loopSeekReadInFlight = true;
+    video.position.then(
+      (real) {
+        _loopSeekReadInFlight = false;
+        if (_disposed ||
+            real == null ||
+            !identical(video, _betterPlayerController?.videoPlayerController)) {
+          return;
+        }
+        if (_loopSeekGuard.onRealPosition(real, generation)) {
+          _emitPlaybackState();
+        }
+      },
+      onError: (Object _) {
+        _loopSeekReadInFlight = false;
+      },
+    );
   }
 
   /// Get total duration
@@ -3265,6 +4057,13 @@ class FastPixPlayerController implements PlayerObserver {
     FastPixPrerenderManager.instance.forget(_prerenderOwner);
     _prerenderEngine.value = null;
     _lifecycleManager.detach();
+    // The native volume observer stops with the last listening controller.
+    _volumeManager.dispose();
+    _qualityManager.dispose();
+    _subtitleCueTimer?.cancel();
+    _subtitleCueTimer = null;
+    _stopTrackWatch();
+    _cancelSettingsWait?.call();
     // Take this controller off the PiP channel before anything else: a
     // platform PiP transition arriving after disposal must not reach a
     // disposed event bus.
@@ -3272,11 +4071,16 @@ class FastPixPlayerController implements PlayerObserver {
     // Nothing of this controller's source stays on the lock screen, and the
     // remote commands stop reaching it.
     _nowPlayingManager.dispose();
+    _manifestSubtitles.dispose();
+    _manifestSubtitlePrefetch.dispose();
+    _manifestSubtitleList.dispose();
     unawaited(_networkRetry?.cancel());
     _networkRetry = null;
     _offlineFailureFor = null;
     _transportSettleTimer?.cancel();
     _transportSettleTimer = null;
+    _stopLoopSeekWatch();
+    _unbindPositionFeed();
     // Releasing takes the listeners off first: removing them after the field
     // is nulled is a no-op, so they stayed attached and kept delivering events
     // into a disposed BetterPlayerController — which surfaces as "A

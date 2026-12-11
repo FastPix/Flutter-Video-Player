@@ -279,13 +279,31 @@ void main() {
       await controller.dispose();
     });
 
-    test('Wi-Fi to cellular releases it with policyChanged', () async {
+    test('Wi-Fi to cellular releases it with policyChanged when cellular '
+        'prerendering is off', () async {
+      FastPixNetworkMonitor.instance.debugSetNetwork(FastPixNetworkType.wifi);
+      final controller = await playlist(PlayerTestHarness.playlist(3));
+      await PrerenderTestHarness.ready(controller, _item1);
+      // Still on Wi-Fi, so turning it off alone releases nothing.
+      controller.updatePrerenderConfiguration(
+        const FastPixPlayerPrerenderConfiguration(prerenderOnCellular: false),
+      );
+      await PlayerTestHarness.settle();
+      expect(statusOf(controller, _item1), FastPixPrerenderStatus.frameReady);
+      FastPixNetworkMonitor.instance.debugSetNetwork(FastPixNetworkType.mobile);
+      await PlayerTestHarness.settle();
+      expect(statusOf(controller, _item1), FastPixPrerenderStatus.released);
+      await controller.dispose();
+    });
+
+    test('Wi-Fi to cellular keeps it when cellular prerendering is on '
+        '(the default)', () async {
       FastPixNetworkMonitor.instance.debugSetNetwork(FastPixNetworkType.wifi);
       final controller = await playlist(PlayerTestHarness.playlist(3));
       await PrerenderTestHarness.ready(controller, _item1);
       FastPixNetworkMonitor.instance.debugSetNetwork(FastPixNetworkType.mobile);
       await PlayerTestHarness.settle();
-      expect(statusOf(controller, _item1), FastPixPrerenderStatus.released);
+      expect(statusOf(controller, _item1), FastPixPrerenderStatus.frameReady);
       await controller.dispose();
     });
 

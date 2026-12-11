@@ -140,15 +140,7 @@ final class FastPixNowPlaying {
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = now
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        diag("restored Now Playing after an engine wipe")
-    }
-
-    /// TEMP-DIAG: to stderr as well as the system log, because `flutter run`
-    /// shows only the former on iOS.
-    private static func diag(_ message: String) {
-        let line = "[FastPixNowPlaying] \(message)"
-        NSLog("%@", line)
-        fputs(line + "\n", stderr)
+        NSLog("[FastPixNowPlaying] restored Now Playing after an engine wipe")
     }
 
     private static func claimCommands() {

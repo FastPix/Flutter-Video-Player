@@ -4,6 +4,10 @@ export 'src/fastpix_player_widget.dart';
 export 'src/fastpix_player_controller.dart';
 export 'src/fastpix_player_configuration.dart';
 export 'src/models/fastpix_player_data_source.dart';
+// The type of FastPixPlayerDataSource.bufferingConfiguration, so an app can set
+// its own buffering without depending on better_player_plus itself.
+export 'package:better_player_plus/better_player_plus.dart'
+    show BetterPlayerBufferingConfiguration;
 export 'src/models/fastpix_player_subtitle.dart';
 export 'src/models/fastpix_player_drm_configuration.dart';
 export 'src/models/fastpix_player_drm_error.dart';
@@ -92,6 +96,7 @@ export 'src/models/fastpix_audio_track.dart';
 export 'src/models/fastpix_subtitle_track.dart';
 export 'src/models/fastpix_custom_ui_event.dart';
 export 'src/enums/fastpix_custom_ui_error_code.dart';
+export 'src/enums/fastpix_track_error.dart';
 export 'src/managers/fastpix_engine_accessor.dart';
 export 'src/managers/fastpix_playback_rate_manager.dart';
 export 'src/managers/fastpix_scrub_controller.dart';

@@ -117,6 +117,10 @@ class FastPixPlayerDataSource {
   /// Android only; the field is ignored on iOS, where AVFoundation decides for
   /// itself.
   ///
+  /// One exception to the engine defaults: a [loop] source left at the default
+  /// resume-after-stall value resumes sooner. See
+  /// [effectiveBufferingConfiguration].
+  ///
   /// Whatever is set here is part of the preload fingerprint. A warmed player
   /// is built with these values and cannot change them afterwards, so warming
   /// and playback must agree or the adoption is refused. That holds at the
@@ -135,7 +139,9 @@ class FastPixPlayerDataSource {
   /// Whether an external track is selected before playback starts.
   ///
   /// Picks the [FastPixPlayerSubtitle.isDefault] track, else the first. Has no
-  /// effect on in-manifest tracks, which are offered but start off.
+  /// effect on in-manifest tracks, which start on the saved language, else the
+  /// `DEFAULT=YES` track, else the first, unless `setSubtitlesOffByDefault` is
+  /// on.
   final bool showSubtitles;
 
   /// Whether to loop the video
@@ -321,28 +327,54 @@ class FastPixPlayerDataSource {
       queryParams.add('token=$token');
     }
 
-    final hasQualityControl =
-        minResolution != null ||
-        maxResolution != null ||
-        resolution != null ||
-        renditionOrder != null;
+    void addQuality(String name, FastPixPlayerVideoQuality? quality) {
+      if (quality == null || quality == FastPixPlayerVideoQuality.auto) return;
+      queryParams.add('$name=${quality.resolution}');
+    }
 
-    if (hasQualityControl) {
-      if (minResolution != FastPixPlayerVideoQuality.auto) {
-        queryParams.add('minResolution=${minResolution?.resolution}');
-      }
-      if (maxResolution != FastPixPlayerVideoQuality.auto) {
-        queryParams.add('maxResolution=${maxResolution?.resolution}');
-      }
-      if (resolution != FastPixPlayerVideoQuality.auto) {
-        queryParams.add('resolution=${resolution?.resolution}');
-      }
-      if (renditionOrder != FastpixPlayerRenditionOrder.auto) {
-        queryParams.add('renditionOrder=${renditionOrder?.order}');
-      }
+    addQuality('minResolution', minResolution);
+    addQuality('maxResolution', maxResolution);
+    addQuality('resolution', resolution);
+
+    final order = renditionOrder;
+    if (order != null && order != FastpixPlayerRenditionOrder.auto) {
+      queryParams.add('renditionOrder=${order.order}');
     }
 
     return queryParams;
+  }
+
+  /// How long a looping source waits for media after a stall before it
+  /// resumes, when [bufferingConfiguration] leaves that at the engine default.
+  static const int loopRebufferResumeMs = 500;
+
+  /// The buffering the engine is given: [bufferingConfiguration], except that
+  /// a looping source resumes after a stall on [loopRebufferResumeMs] rather
+  /// than the engine's default 6 s.
+  ///
+  /// A seek near the end of a looping video leaves almost no time to fetch the
+  /// start again, so the loop stalls; waiting 6 s for media before resuming
+  /// turned that into a long visible pause. Applied only while
+  /// `bufferForPlaybackAfterRebufferMs` is still the engine default, so a
+  /// value the app chose — [fastPixPlayStartBuffering]'s 2 s included — is
+  /// kept. Android only, like the rest of [bufferingConfiguration].
+  ///
+  /// The preload fingerprint reads [bufferingConfiguration] and [loop], which
+  /// decide this, so a warmed player and the playback adopting it agree.
+  BetterPlayerBufferingConfiguration get effectiveBufferingConfiguration {
+    final buffering = bufferingConfiguration;
+    if (!loop ||
+        buffering.bufferForPlaybackAfterRebufferMs !=
+            BetterPlayerBufferingConfiguration
+                .defaultBufferForPlaybackAfterRebufferMs) {
+      return buffering;
+    }
+    return BetterPlayerBufferingConfiguration(
+      minBufferMs: buffering.minBufferMs,
+      maxBufferMs: buffering.maxBufferMs,
+      bufferForPlaybackMs: buffering.bufferForPlaybackMs,
+      bufferForPlaybackAfterRebufferMs: loopRebufferResumeMs,
+    );
   }
 
   /// Convert to BetterPlayerDataSource
@@ -438,7 +470,7 @@ class FastPixPlayerDataSource {
       videoFormat: BetterPlayerVideoFormat.hls,
       // Set here rather than at the player, so the preload manager's warmed
       // player is built with the identical load control by construction.
-      bufferingConfiguration: bufferingConfiguration,
+      bufferingConfiguration: effectiveBufferingConfiguration,
       liveStream: streamType == StreamType.live,
       // In-manifest captions are found by the player; external files are
       // declared here. Both feed the same subtitle menu.

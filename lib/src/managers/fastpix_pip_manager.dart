@@ -400,7 +400,6 @@ class FastPixPipManager {
     // Cleared even when the state is unchanged: a request that produced no
     // transition still has its answer.
     _setPending(false);
-    debugPrint('DIAG pip state reported active=$active was=$_active'); // TEMP-DIAG
     if (active == _active) return;
     _active = active;
     _eventManager.emit(

@@ -195,7 +195,6 @@ class FastPixLifecycleManager with WidgetsBindingObserver {
   /// watching, as in any other video app.
   void onPipDismissed() {
     final player = _engine();
-    debugPrint('DIAG pipDismissed attached=$_attached playing=${player?.isPlaying()}'); // TEMP-DIAG
     if (!_attached || player == null) return;
     _applyBackgroundRule(player, resumeOnReturn: false);
     // A pause the screen going off made inside the window is not owed back
@@ -281,7 +280,6 @@ class FastPixLifecycleManager with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final player = _engine();
-    debugPrint('DIAG lifecycle $state keep=${_keepsPlayingInBackground()} playing=${player?.isPlaying()}'); // TEMP-DIAG
     final previous = _lastState;
     _lastState = state;
     if (player == null) return;

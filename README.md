@@ -24,12 +24,14 @@ New to the SDK? Work through these in order:
 5. [Play private, token-protected media](#private-media)
 6. [Play DRM-protected media](#drm-protected-media)
 7. [Control quality and resolution](#quality-control)
-8. [Build a custom player UI](#building-a-custom-ui)
-9. [Cast to a TV with Chromecast](#chromecast)
-10. [Picture-in-Picture](#picture-in-picture)
-11. [Play a playlist](#playlists)
-12. [Preload for instant starts](#preloading-and-precaching)
-13. [FAQ](#faq)
+8. [Control playback speed and volume](#playback-speed-and-volume)
+9. [Build a custom player UI](#building-a-custom-ui)
+10. [Set audio and subtitle languages](#audio-and-subtitle-languages)
+11. [Cast to a TV with Chromecast](#chromecast)
+12. [Picture-in-Picture](#picture-in-picture)
+13. [Play a playlist](#playlists)
+14. [Preload for instant starts](#preloading-and-precaching)
+15. [FAQ](#faq)
 
 ## Why FastPix
 
@@ -69,6 +71,11 @@ New to the SDK? Work through these in order:
 - **Auto detection of subtitles**
     - The player automatically detects subtitles from the manifest file and displays them during playback. This ensures that users can easily access available subtitle tracks without additional configuration.
     - Users can switch between available subtitles during playback, offering a personalized viewing experience. This feature allows viewers to choose their preferred language option easily.
+    - Captions keep working through network drops: the selected in-manifest track is downloaded in full in the background once on-demand playback starts.
+    - Save an audio and subtitle language once and every video starts in it, with the manifest's default track as the fallback - see [Audio and subtitle languages](#audio-and-subtitle-languages).
+
+- **Playback speed and volume**
+    - Step the speed up or down through the supported speeds (0.25x to 2.0x), mute and unmute, and follow every volume change - including the hardware volume buttons - through one event. Speed and volume carry over to the next video - see [Playback speed and volume](#playback-speed-and-volume).
 
 - **Chromecast**
     - `FastPixCastController` discovers receivers, manages the session, and hands playback back and forth between the phone and the TV with `startCastingFrom` / `stopCastingTo`, so playback resumes at the position it left off.
@@ -91,7 +98,7 @@ New to the SDK? Work through these in order:
 
 - **Custom UI**
     - `FastPixVideoSurface` renders video and nothing else, so an app can stack its own transport over it and never use the bundled skin.
-    - The controller exposes the whole functionality API behind those controls: a playback state stream, scrubbing, playback rate, quality levels, audio tracks and subtitle tracks - see [Building a custom UI](#building-a-custom-ui).
+    - The controller exposes the whole functionality API behind those controls: a playback state stream, scrubbing, playback rate, volume and mute, quality levels, audio tracks, subtitle tracks and the subtitle text on screen - see [Building a custom UI](#building-a-custom-ui).
 
 - **Picture-in-Picture**
     - `controller.pip` enters, exits and toggles a PiP window on Android and iOS, and can open one automatically when the app goes to the background.
@@ -122,7 +129,7 @@ For private or DRM-protected media you also generate a token - see [Private Medi
 To get started with the SDK, first install the FastPix Player SDK. Run `flutter pub add fastpix_video_player`, or add the dependency to your `pubspec.yaml`:
 ```yaml
 dependencies:
-  fastpix_video_player: 1.2.0
+  fastpix_video_player: 1.2.1
 ```
 
 ### Basic Usage Example
@@ -292,7 +299,14 @@ The `FastPixPlayerController` provides comprehensive control over the player:
 await controller.play();
 await controller.pause();
 await controller.seekTo(Duration(seconds: 30));
-await controller.setVolume(0.5);
+await controller.setPlaybackRate(1.2);       // plays at 1.25x, the closest supported speed
+await controller.incrementPlaybackRate();    // next speed up, stops at 2.0x
+await controller.decrementPlaybackRate();    // next speed down, stops at 0.25x
+await controller.resetPlaybackRate();        // 1.0x
+await controller.setVolume(0.5);             // player volume, 0.0-1.0
+await controller.toggleMute();
+final muted = controller.isMuted();
+final volume = controller.getCurrentVolume();
 
 // State information
 final isPlaying = controller.isPlaying;
@@ -314,7 +328,33 @@ the new data source. It releases the outgoing player, clears the retained
 errors and state from the previous attempt, and reopens the analytics event
 sequence, so a second video needs neither a second controller nor a re-mount.
 `initialize` still works for that too, and stays the entry point for the first
-source.
+source. The playback speed, volume and mute state belong to the controller, so
+they carry over to the new source.
+
+### Playback speed and volume
+
+`setPlaybackRate` snaps to the closest supported speed - 0.25x to 2.0x in steps
+of 0.25, as the native FastPix players do - so `playbackRate` is always one of
+`supportedPlaybackRates`. `incrementPlaybackRate` and `decrementPlaybackRate`
+step through that list, stop at either end, and return the speed applied.
+
+`setVolume`, `toggleMute`, `isMuted` and `getCurrentVolume` work on the player
+volume, never the device volume. A volume of 0 counts as muted, and
+`toggleMute` brings back the volume from before muting, or 1.0 if there was
+none.
+
+Each change fires `fastPixVolumeDidChange` (`FastPixVolumeDidChangeEvent` with
+`volume`, `isMuted` and `isSystemChange`). While something listens for that
+event, it also fires with `isSystemChange: true` when the viewer uses the
+hardware volume buttons or the system volume slider. In that case `volume` is
+the device media volume, and the player volume is left alone.
+
+```dart
+controller.addEventListener(FastPixPlayerEventTypes.fastPixVolumeDidChange, (event) {
+  final change = event as FastPixVolumeDidChangeEvent;
+  debugPrint('${change.volume} muted=${change.isMuted} system=${change.isSystemChange}');
+});
+```
 
 ### Public Media
 
@@ -1199,7 +1239,13 @@ controller.getAudioTracks();
 await controller.setAudioTrack(audioTrack);
 controller.getSubtitleTracks();
 await controller.setSubtitleTrack(subtitleTrack);
+await controller.setSubtitleTrackById(subtitleTrack.id);
 await controller.disableSubtitles();
+
+// Volume
+await controller.setVolume(0.5);
+await controller.toggleMute();
+controller.isMuted();
 
 // Fullscreen and cast
 controller.toggleFullscreen();
@@ -1215,17 +1261,65 @@ emits no `scrubEnded`, and returns whether a scrub was in progress.
 Quality selection is a ceiling rather than an exact selection on both platforms: the
 player still adapts below the level you set.
 
+On iOS a picked quality is a preference AVPlayer applies to the segments it has
+not yet downloaded. The SDK keeps the playing player's forward buffer to 10
+seconds, so a quality change shows within about 10 seconds, and while a quality
+is picked it sets it again every 2 seconds, as the native FastPix iOS player
+does. Android switches as soon as the player can.
+
 Track lists arrive with the manifest, not at initialization. Listen for
 `qualityLevelsReady`, `audioTracksReady` and `subtitleTracksReady` to populate
-menus when there is something to put in them, and for
-`qualityLevelChanged`, `audioTrackChanged`, `subtitleChanged`,
-`playbackRateChanged`, `scrubStarted` and `scrubEnded` to follow the state.
+menus when there is something to put in them. `audioTracksReady` and
+`subtitleTracksReady` can fire more than once per source, whenever the list
+changes, so rebuild menus on each event. Listen for `qualityLevelChanged`,
+`audioTrackChanged`, `subtitleChanged`, `playbackRateChanged`, `scrubStarted`
+and `scrubEnded` to follow the state, and for `subtitleCueChange`
+(`FastPixSubtitleCueChangeEvent`, with the subtitle `text` on screen) to draw
+captions yourself.
 
-Failures from these calls do not throw. They arrive on the playback error
-channel the app already listens to, carrying a `FastPixCustomUIErrorCode`:
-`trackUnavailable`, `trackSwitchFailed`, `qualitySelectionUnsupported`,
-`playbackRateUnsupported`, `castUnavailable`, `playerNotReady`, `pipUnsupported`,
-or `pipFailed`.
+Speed, cast and Picture-in-Picture calls that fail do not throw. They arrive on
+the playback error channel the app already listens to, carrying a
+`FastPixCustomUIErrorCode`: `playerNotReady`, `castUnavailable`,
+`pipUnsupported` or `pipFailed`. Audio and subtitle failures have their own
+events - see below.
+
+### Audio and subtitle languages
+
+Save a language once and every video on the controller starts in it:
+
+```dart
+controller.setPreferredAudioTrack('Hindi');      // label or code: 'hi' works too
+controller.setPreferredSubtitleTrack('English');
+```
+
+To start every video with subtitles off instead, from the next video on:
+
+```dart
+controller.setSubtitlesOffByDefault(true);       // wins over a saved subtitle language
+```
+
+A language matches a track's label or language code, case-insensitively, and is
+never applied over a track already chosen for the current video. When a video
+has no match, it starts as follows:
+
+- **Audio:** the manifest's `DEFAULT=YES` track, else the first.
+- **Subtitles:** the manifest's `DEFAULT=YES` track, else the first.
+
+Pass `null` to clear a saved language; the current video keeps what it shows.
+
+Each `FastPixAudioTrack` and `FastPixSubtitleTrack` reports `isSelected`,
+`isDefault` and `languageName` (for example `Hindi` for `hi`), so a menu can
+mark the playing track and show a readable name.
+
+A track that cannot be selected is reported without throwing, on events that
+never reach the playback error channel:
+
+- `audioTrackSwitching` (`FastPixAudioTrackSwitchingEvent`, `isSwitching`)
+  brackets an audio change.
+- `audioTrackFailed` (`FastPixAudioTrackFailedEvent`) and
+  `subtitlesLoadedFailed` (`FastPixSubtitlesLoadedFailedEvent`) carry a
+  `FastPixTrackError`: `playerNotReady`, `noTracksAvailable`, `trackNotFound`
+  or `switchingFailed`.
 
 ### When playback fails
 
@@ -1402,7 +1496,10 @@ The main controller class that manages the player state and configuration:
 #### Playback and transport
 - `play()`, `pause()`, `togglePlayPause()`, `seekTo(position)`, `setVolume(volume)`
 - `seekForward([offset])` / `seekBackward([offset])`: Jump by `offset`, 10 seconds by default, clamped to the source
-- `setPlaybackRate(rate)`, `playbackRate`, `supportedPlaybackRates`
+- `setPlaybackRate(rate)` (snaps to the closest supported speed), `playbackRate`, `supportedPlaybackRates`
+- `incrementPlaybackRate()` / `decrementPlaybackRate()`: The next speed up or down, stopping at 2.0x and 0.25x; returns the speed applied
+- `resetPlaybackRate()`: Back to 1.0x
+- `toggleMute()`, `isMuted()`, `getCurrentVolume()`: Player volume only, never the device volume
 - `playbackState` / `playbackStateStream`: A `FastPixPlaybackState` snapshot - position, duration, buffered position, playing, buffering, rate
 - `beginScrub([position])`, `updateScrub(position)`, `endScrub(position)`, `cancelScrub()`, `isScrubbing`
 - `enterFullscreen()`, `exitFullscreen()`, `toggleFullscreen()`, `isFullscreen`
@@ -1416,7 +1513,8 @@ The main controller class that manages the player state and configuration:
 #### Tracks and quality
 - `getQualityLevels()`, `getCurrentQualityLevel()`, `setQualityLevel(level)`, `setQualityAuto()`, `isQualityAuto`
 - `getAudioTracks()`, `getCurrentAudioTrack()`, `setAudioTrack(track)`
-- `getSubtitleTracks()`, `getCurrentSubtitleTrack()`, `setSubtitleTrack(track)`, `disableSubtitles()`
+- `getSubtitleTracks()`, `getCurrentSubtitleTrack()`, `setSubtitleTrack(track)`, `setSubtitleTrackById(id)`, `disableSubtitles()`
+- `setPreferredAudioTrack(language)`, `setPreferredSubtitleTrack(language)`, `setSubtitlesOffByDefault(off)` - see [Audio and subtitle languages](#audio-and-subtitle-languages)
 
 #### Playlist
 - `setPlaylist(items, {startIndex, configuration})`: Load an ordered list, throwing a `FastPixPlaylistException` when it cannot be played
@@ -1481,7 +1579,7 @@ The main data source class that handles streaming configuration:
 - `resolution`, `minResolution`, `maxResolution`, `renditionOrder`: Quality parameters, sent to FastPix as URL parameters - see [Quality Control](#quality-control)
 - `subtitles`: External subtitle files, as `FastPixPlayerSubtitle`s, offered alongside any the manifest declares. Also sent to a Chromecast receiver
 - `useHlsSubtitles`: Whether captions declared inside the HLS manifest are offered (default `true`)
-- `showSubtitles`: Whether an external track is selected before playback starts - the `isDefault` one, else the first. In-manifest tracks are offered but start off
+- `showSubtitles`: Whether an external track is selected before playback starts - the `isDefault` one, else the first. No effect on in-manifest tracks, which start as described in [Audio and subtitle languages](#audio-and-subtitle-languages)
 - `skipSegments`: Intro, recap, song and credits ranges the player offers to skip - see [Skip segments](#skip-segments)
 - `startAt`: Where playback of this source begins, or `null` for the start. The player is positioned there before the first frame is shown, so a resumed video never flashes its opening seconds, and a playlist item carrying one starts there every time it is loaded
 - `endAt`: Where playback of this source ends
@@ -1677,7 +1775,7 @@ Everything a control bar draws itself from: `position`, `duration`,
 
 ### FastPixAudioTrack / FastPixSubtitleTrack
 
-- `id`, `label`, `language`, and on subtitles `isEmbedded` for a track that came from the manifest
+- `id`, `label`, `language`, `languageName`, `isSelected`, `isDefault`, and on subtitles `isEmbedded` for a track that came from the manifest
 
 ### FastPixCastErrorEvent
 
@@ -1835,6 +1933,8 @@ The controller-based API ensures predictable behavior by centralizing all data s
 - **Playlists**: Ordered playback in one controller, with autoplay-next, repeat and automatic preload windowing
 - **Skip Segments**: Intro, recap, song and credits ranges with a skip offered in place
 - **Custom UI**: A headless video surface plus the full functionality API behind your own controls
+- **Speed and Volume**: Speed steps through the supported rates, mute and volume events, kept across sources
+- **Audio and Subtitle Languages**: Saved languages every video starts in, track events, and captions that survive network drops
 - **Picture-in-Picture**: PiP on Android and iOS, with automatic entry on backgrounding
 - **Seek Preview**: Spritesheet thumbnails for any position, normal or advanced interval
 - **Preloading and Precaching**: Warm upcoming sources in memory or on disk, best effort

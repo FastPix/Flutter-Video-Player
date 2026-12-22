@@ -2,7 +2,7 @@ import 'package:fastpix_video_player/fastpix_video_player.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  const playbackId = '0472c54e-9576-49b3-adb7-bcbfcb8354eb';
+  const playbackId = 'test-drm-playback-id';
   const token = 'TOKEN123';
 
   test('DRM cast sends a Widevine license URL on the account host', () {

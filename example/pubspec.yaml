@@ -57,7 +57,7 @@ dev_dependencies:
   # whether an exception seen during preload teardown is the engine's or ours.
   # Matches the constraint the package itself declares, so the baseline test
   # exercises the same engine the SDK is pinned to.
-  better_player_plus: ^1.2.1
+  better_player_plus: ">=1.2.1 <1.2.2"
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is

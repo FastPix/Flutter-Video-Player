@@ -17,6 +17,8 @@ export 'src/utils/fastpix_player_utils.dart';
 export 'src/utils/fastpix_playback_diagnostics.dart';
 export 'src/models/video_details_data.dart';
 export 'src/enums/fastpix_player_video_quality.dart';
+export 'src/enums/fastpix_video_codec.dart';
+export 'src/enums/fastpix_codec_error_code.dart';
 export 'src/enums/fastpix_player_rendition_order.dart';
 export 'src/enums/fastpix_player_state.dart';
 export 'src/enums/fastpix_controls_visibility.dart';

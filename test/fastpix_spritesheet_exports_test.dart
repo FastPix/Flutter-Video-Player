@@ -23,9 +23,9 @@ void main() {
     expect(
       FastPixPlayerDataSource.hls(
         playbackId: 'a',
-        customDomain: 'stream.fastpix.co',
+        customDomain: 'stream.example-staging.com',
       ).imagesHost,
-      'https://images.fastpix.co',
+      'https://images.example-staging.com',
     );
 
     // Models and enums.

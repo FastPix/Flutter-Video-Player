@@ -6,6 +6,7 @@ import 'fastpix_cast_button.dart';
 import 'fastpix_cast_controller.dart';
 import 'fastpix_player_controller.dart';
 import 'models/fastpix_player_drm_error.dart';
+import 'utils/fastpix_codec_error.dart';
 import 'utils/fastpix_error_presentation.dart';
 import 'models/fastpix_player_event.dart';
 import 'models/fastpix_player_controls_configuration.dart';
@@ -334,6 +335,8 @@ class _FastPixPlayerState extends State<FastPixPlayer> {
   void _onErrorEvent(FastPixPlayerEvent event) {
     if (event is! FastPixPlayerErrorEvent || !mounted) return;
     setState(() => _error = event);
+    // A codec error already says why: the endpoints answer as usual.
+    if (fastPixIsCodecError(event)) return;
     _diagnose();
   }
 

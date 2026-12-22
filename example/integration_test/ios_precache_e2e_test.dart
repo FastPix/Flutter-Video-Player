@@ -16,7 +16,9 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('fastpix_video_player/precache');
 
-  const id = '6d75bc7a-6ef7-4b20-ad0e-b11f11bab3e6';
+  // Public, untokened playback IDs, given at run time:
+  //   --dart-define=FASTPIX_TEST_LONG_PLAYBACK_ID=<public-id>
+  const id = String.fromEnvironment('FASTPIX_TEST_LONG_PLAYBACK_ID', defaultValue: 'your-long-playback-id');
 
   FastPixPlayerDataSource source({bool drm = false}) => FastPixPlayerDataSource(
     playbackId: id,

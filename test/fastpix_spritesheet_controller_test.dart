@@ -157,7 +157,7 @@ void main() {
       PlayerTestHarness.source('prod'),
       FastPixPlayerDataSource.hls(
         playbackId: 'staging',
-        customDomain: 'stream.fastpix.co',
+        customDomain: 'stream.example-staging.com',
       ),
     ];
     final controller = await PlayerTestHarness.withPlaylist(items);
@@ -169,7 +169,7 @@ void main() {
       fake.requestsFor(metadataExtension).map((u) => u.toString()),
       <String>[
         'https://images.fastpix.com/prod/spritesheet.json',
-        'https://images.fastpix.co/staging/spritesheet.json',
+        'https://images.example-staging.com/staging/spritesheet.json',
       ],
     );
     await controller.dispose();

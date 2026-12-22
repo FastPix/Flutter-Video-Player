@@ -347,6 +347,31 @@ public class FastPixVideoPlayerPlugin: NSObject, FlutterPlugin {
             FastPixFairPlayPatch.setCertificateUrl(certificateUrl, licenseUrl: licenseUrl)
             result(FastPixFairPlayPatch.isInstalled())
 
+        // Preferred video codec: see FastPixCodecManifests.
+        case "registerCodecManifest":
+            guard let args = call.arguments as? [String: Any],
+                  let url = args["url"] as? String,
+                  let text = args["text"] as? String else {
+                result(false)
+                return
+            }
+            FastPixCodecManifests.register(url: url, text: text)
+            result(FastPixCachingAssetHook.isInstalled())
+
+        case "clearCodecManifest":
+            if let url = (call.arguments as? [String: Any])?["url"] as? String {
+                FastPixCodecManifests.clear(url: url)
+            }
+            result(nil)
+
+        case "canDecodeHevc":
+            result(FastPixCodecManifests.canDecodeHevc())
+
+        case "getCurrentVideoCodec":
+            let textureId = ((call.arguments as? [String: Any])?["textureId"] as? NSNumber)?.int64Value
+            let item = textureId.flatMap { FastPixPipOwner.layer(forTextureId: $0)?.player?.currentItem }
+            result(item.map(FastPixCodecManifests.playing(_:)))
+
         case "isAdoptionInstalled":
             // Try once more before answering, so a probe made before any warm
             // reports the state that will actually apply at playback.

@@ -23,7 +23,9 @@ import 'package:integration_test/integration_test.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  const String unprotected = '142c8d68-fce0-43e1-9322-7c282bd30966';
+  // Public, untokened playback IDs, given at run time:
+  //   --dart-define=FASTPIX_TEST_PLAYBACK_ID=<public-id>
+  const String unprotected = String.fromEnvironment('FASTPIX_TEST_PLAYBACK_ID', defaultValue: 'your-playback-id');
 
   testWidgets('an unprotected iOS HLS source plays through the cache path', (
     tester,
@@ -63,9 +65,9 @@ void main() {
     await controller.initialize(
       dataSource: source,
       configuration: FastPixPlayerConfiguration(
-        'ios-cache-test',
-        'viewer',
-        'metrix.ws.fastpix.io',
+        'your-workspace-id',
+        'your-viewer-uuid',
+        'your-beacon-url',
         controlsConfiguration:
             const FastPixPlayerControlsConfiguration(autoPlay: true),
       ),

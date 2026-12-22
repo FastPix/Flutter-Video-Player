@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.2.2]
+
+### Added
+- **Video codec selection**: `setPreferredCodec(FastPixVideoCodec.h264)` or `.h265`. With `null` (the default) the player plays H.265 when the video has it and the device decodes it in hardware, otherwise H.264. `getQualityLevels()` lists only the playing codec's levels. On iOS a codec change during playback reloads the video at its position
+- **Codec fallback**: when the set codec can't play, the other one plays and a `codecFallback` warning (`FastPixCodecFallbackEvent`) is emitted, with a `reason` (`FastPixCodecErrorCode`: `codecUnavailable` or `decoderUnavailable`). When neither can play, an `error` with code `FP_CODEC_DECODER_UNAVAILABLE` is emitted
+- **Current codec**: `getCurrentCodec()` and the `codecChanged` event (`FastPixCodecChangedEvent`)
+- **Widevine L1 on Android 6.0+**: L1 devices now play at L1, so L1-only licences play. L3 devices, emulators, Android 5.x and iOS are unchanged. No code change needed. See [Widevine security level](README.md#widevine-security-level-android)
+
+### Changed
+- **Requires Flutter 3.38.1 and Dart 3.10 or later** (was Flutter 1.17 and Dart 3.7.2)
+- Dependencies: `fastpix_flutter_core_data` ^2.0.2 (was ^1.0.2), `device_info_plus` ^13.2.0 (was ^11.5.0) and the new `package_info_plus` ^10.2.1. The player's public API is unchanged
+- On Widevine L1, preloaded DRM videos start their decoder only when played
+- On Widevine L1, protected video is black in screenshots and recordings, even with `secureScreen: false`
+- `better_player_plus` constraint is `>=1.2.1 <1.2.2` (was `1.2.1`)
+
 ## [1.2.1]
 
 ### Added

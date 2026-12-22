@@ -21,8 +21,8 @@ flutter pub get
 flutter run
 ```
 
-The seeded catalog holds placeholder playback IDs, so nothing plays until you
-supply your own:
+It starts with a catalog of placeholder playback IDs, which don't play. Add
+your own playback IDs:
 
 ```bash
 flutter run --dart-define=FASTPIX_PLAYBACK_IDS='id-one;id-two;id-three'
@@ -34,15 +34,23 @@ drmToken, host, drmHost`, and everything after the playback ID is optional, so a
 single tokened stream can be given the same way:
 
 ```bash
-flutter run --dart-define=FASTPIX_PLAYBACK_IDS='YOUR_PLAYBACK_ID, Your title, YOUR_PLAYBACK_TOKEN, YOUR_DRM_TOKEN'
+flutter run --dart-define=FASTPIX_PLAYBACK_IDS='your-drm-playback-id, DRM prod, <token>, <drmToken>'
 ```
 
-Command line IDs take precedence over the stored catalog and replace it. To add
-to the shipped catalog rather than replace it, use `FASTPIX_EXTRA_PLAYBACK_IDS`
-in the same format, or a gitignored `.env` file with
-`--dart-define-from-file=.env`, which is the seat for DRM tokens. The catalog
-otherwise persists to `demo_catalog.json` in the application support directory,
-so streams you add survive a restart.
+`FASTPIX_PLAYBACK_IDS` replaces the shipped catalog. `FASTPIX_EXTRA_PLAYBACK_IDS`,
+in the same format, adds to it. Both can also be set in a gitignored `.env` file
+and passed with `--dart-define-from-file=.env`.
+
+To add tokened or DRM streams without a run flag, list them in
+`assets/local/streams.txt`, one per line:
+
+```
+playbackId, title, token, drmToken, host, drmHost
+```
+
+Only `playbackId` is required, and lines starting with `#` are ignored. The file
+is gitignored, so tokens stay out of git. Restart the app to apply changes, such
+as refreshed tokens.
 
 ### Build switches
 
@@ -62,8 +70,9 @@ watching*, *Live now* and *On demand*. Every card carries a small preload
 status pill. Tapping a card opens the watch screen with that rail as the
 playlist; long pressing opens a menu to edit, precache or remove the stream.
 The `+` button adds one. Above the rails, **Preferred language** sets the audio
-and subtitle language every video starts in. See
-[Audio and subtitle languages](#audio-and-subtitle-languages).
+and subtitle language every video starts in, and the **Video codec**: Auto,
+H.264 or H.265. See [Audio and subtitle languages](#audio-and-subtitle-languages)
+and [Video codec](#video-codec).
 
 **Watch** plays a vertical video at its own shape (`matchVideoAspectRatio`). A
 landscape video fills a taller 4:3 box with its sides cropped, done by the
@@ -79,6 +88,8 @@ Below the player it exposes the parts usually invisible:
 - A volume and speed panel, and a captions and audio track panel. See
   [Playback speed and volume](#playback-speed-and-volume) and
   [Audio and subtitle languages](#audio-and-subtitle-languages).
+- A **VIDEO CODEC** panel: the codec set, the codec playing and its quality
+  levels. See [Video codec](#video-codec).
 - A prerender panel. See [Prerendering](#prerendering).
 - A precache panel with its status and the exact byte count written.
 - A warm start badge reading `WARM START · warmed in Nms` or `COLD START`, which
@@ -88,7 +99,7 @@ Below the player it exposes the parts usually invisible:
   seeded streams declare no skip segments, so that row reads *None* until you
   play a source that carries them.
 
-The seeded entries are placeholders with no token and no DRM, so the
+The seeded streams are public video on demand with no token and no DRM, so the
 *Live now* rail stays empty until you add a stream with the live switch on.
 
 ### Adding a stream
@@ -161,6 +172,17 @@ The **Captions & audio track test** panel on the watch screen lists the video's
 tracks with the selected and default ones marked, shows the caption text from
 `subtitleCueChange`, and logs the audio and subtitle track events.
 
+### Video codec
+
+**Video codec** on the home screen is passed to each watch screen's controller
+with `setPreferredCodec`, before it loads anything. The **VIDEO CODEC** panel on
+the watch screen shows the codec set, the one playing (`getCurrentCodec()`,
+followed through `codecChanged`) and the quality levels of that codec. When the
+set codec can't play a video and the other one plays instead, the panel shows
+the `codecFallback` message, for example "H.265 isn't available for this video,
+so it's playing in Auto (H.264)." A video that can't play in either codec shows
+the error there instead.
+
 ### Picture-in-Picture
 
 The PiP button calls `controller.pip.togglePip()`, and the watch screen sets
@@ -185,11 +207,25 @@ scrubber, skip and play controls, receiver volume, and a subtitle picker fed by
 the tracks the receiver reports. It renders inline and in fullscreen. Stopping
 brings playback back to the phone.
 
-The demo is configured with Google's public Default Media Receiver, which casts
-unprotected streams. It cannot perform a license request, so a protected stream
-is refused. To cast DRM streams, set your own receiver ID in
-`lib/src/cast_service.dart` and in the `NSBonjourServices` entry of
-`ios/Runner/Info.plist`.
+The demo casts to Google's Default Media Receiver, which plays unprotected
+streams. DRM casting needs a custom receiver, because the default one cannot
+perform a license request, so a protected stream is refused without one. To use
+your receiver, give its application ID in both places:
+
+```bash
+flutter run --dart-define=FASTPIX_CAST_RECEIVER_ID=<receiver-id>
+```
+
+and, for iOS device discovery, in `ios/Flutter/Local.xcconfig`, which is
+gitignored:
+
+```
+FASTPIX_CAST_RECEIVER_ID = <receiver-id>
+DEVELOPMENT_TEAM = <your-apple-team-id>
+```
+
+`DEVELOPMENT_TEAM` signs the app for a physical iPhone. Without the file, pick a
+team once in Xcode under Runner, Signing & Capabilities.
 
 A diagnostics sheet opens from the tune icon on the home screen and the
 **Diagnostics** chip on the watch screen, for when casting misbehaves:
@@ -262,6 +298,8 @@ transitions without it, and grep the log for `PRERENDER promoted`.
   hardware volume changes.
 - Saved languages with `setPreferredAudioTrack`, `setPreferredSubtitleTrack` and
   `setSubtitlesOffByDefault`, plus the track and caption events.
+- Video codec selection with `setPreferredCodec`, `getCurrentCodec`, and the
+  `codecChanged` and `codecFallback` events.
 - Seek previews from spritesheets, switched at run time with
   `setSpritesheetConfiguration`.
 - Sharing one `FastPixPlayerConfiguration` between preloading and playback,
@@ -322,7 +360,8 @@ configuration changes itself:
     ... >
 ```
 
-DRM playback on Android uses Widevine and is fully supported.
+DRM playback on Android uses Widevine, at L1 on devices that support it and L3
+elsewhere, with no setup.
 
 ### iOS
 

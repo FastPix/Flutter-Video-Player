@@ -1,20 +1,20 @@
 name: fastpix_video_player
 description: "A high-performance video player for Flutter with advanced features and customizable UI."
-version: 1.2.1
+version: 1.2.2
 homepage: https://github.com/FastPix/Flutter-Video-Player
 repository: https://github.com/FastPix/Flutter-Video-Player
 issue_tracker: https://github.com/FastPix/Flutter-Video-Player/issues
 
 environment:
-  sdk: ^3.7.2
-  flutter: ">=1.17.0"
+  sdk: ^3.10.0
+  flutter: ">=3.38.1"
 
 dependencies:
   flutter:
     sdk: flutter
   path_provider: ^2.1.5
   permission_handler: ^12.0.0+1
-  device_info_plus: ^11.5.0
+  device_info_plus: ^13.2.0
   # Floor is 1.2.1, not 1.0.8, because the two differ in Objective-C surface
   # and only 1.2.1 is tested. 1.0.8 ships `BetterPlayer` as Objective-C; 1.2.1
   # rewrote it in Swift with no `@objc`, which changes which selectors this
@@ -25,7 +25,19 @@ dependencies:
   # `AVAssetResourceLoader.setDelegate:queue:`, which is the same selector in
   # both, and matches the engine's DRM delegate by name substring so the Swift
   # module prefix does not break it. The pin is about the rest of the surface.
-  better_player_plus: ">=1.2.1 <1.3.0"
+  #
+  # Ceiling is <1.2.2, which admits 1.2.1 only. Android reaches private fields
+  # of this exact release by reflection (FastPixEngineAccess): the player
+  # registry, each player's ExoPlayer, its DRM session manager and its texture
+  # surface. That is how Widevine L1 works without forking the engine, and a
+  # later release could rename any of them. If one is missing at runtime the
+  # patches stand down and playback is the engine's own (Widevine at L3), and
+  # FastPixEngineAccessTest fails the build first.
+  #
+  # Written as a range rather than `1.2.1` because pub's publish validator
+  # warns on an exact pin, and `pub publish --dry-run` exits non-zero on any
+  # warning — which stops the release workflow.
+  better_player_plus: ">=1.2.1 <1.2.2"
   flutter_chrome_cast: ^1.4.6  #latest version
   # FLAG_SECURE for DRM playback. Android only, which is all that is needed:
   # iOS blanks FairPlay video in recordings without being asked.
@@ -43,7 +55,8 @@ dependencies:
   # transitively via fastpix_flutter_core_data; declared directly because this
   # package now imports it.
   connectivity_plus: ^6.1.5
-  fastpix_flutter_core_data: ^1.0.2
+  # LOCAL TESTING ONLY: restore a hosted version before committing.
+  fastpix_flutter_core_data: ^2.0.2
 
 platforms:
   android:

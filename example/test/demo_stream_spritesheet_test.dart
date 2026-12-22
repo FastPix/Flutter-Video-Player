@@ -10,9 +10,9 @@ void main() {
       const staging = DemoStream(
         playbackId: 'abc',
         title: 'Staging',
-        streamHost: 'stream.fastpix.co',
+        streamHost: 'stream.example-staging.com',
       );
-      expect(staging.toDataSource().imagesHost, 'https://images.fastpix.co');
+      expect(staging.toDataSource().imagesHost, 'https://images.example-staging.com');
     });
 
     test('a demo stream with no host uses the package default', () {

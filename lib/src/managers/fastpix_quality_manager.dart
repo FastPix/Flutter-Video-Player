@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:better_player_plus/better_player_plus.dart';
 import 'package:flutter/foundation.dart';
 
+import '../enums/fastpix_video_codec.dart';
 import '../models/fastpix_custom_ui_event.dart';
 import '../models/fastpix_player_event.dart';
 import '../models/fastpix_quality_level.dart';
+import '../utils/fastpix_codec_names.dart';
 import 'fastpix_engine_accessor.dart';
 
 /// Owns video-quality listing and switching for the custom-UI API.
@@ -71,6 +73,7 @@ class FastPixQualityManager {
 
   bool _isAuto = true;
   FastPixQualityLevel? _current;
+  FastPixVideoCodec? _codec;
 
   /// Whether quality selection is currently automatic.
   bool get isAuto => _isAuto;
@@ -97,6 +100,27 @@ class FastPixQualityManager {
       if (!levels.contains(level)) levels.add(level);
     }
     return List<FastPixQualityLevel>.unmodifiable(levels);
+  }
+
+  /// List only [codec]'s renditions, for every source that has any; null lists
+  /// them all.
+  ///
+  /// A chosen level of another codec is replaced by this codec's level of the
+  /// same size, or by automatic when it has none.
+  Future<void> setCodec(FastPixVideoCodec? codec) async {
+    if (codec == _codec) return;
+    _codec = codec;
+    final current = _current;
+    if (_isAuto || current == null) return;
+    final levels = getLevels();
+    if (levels.isEmpty || levels.contains(current)) return;
+    await setLevel(
+      levels.firstWhere(
+        (level) =>
+            level.width == current.width && level.height == current.height,
+        orElse: () => FastPixQualityLevel.automatic,
+      ),
+    );
   }
 
   /// Switch to [level]. Selecting [FastPixQualityLevel.automatic] is equivalent
@@ -176,8 +200,18 @@ class FastPixQualityManager {
     _current = null;
   }
 
-  List<BetterPlayerAsmsTrack> _rawTracks() =>
-      _engine()?.betterPlayerAsmsTracks ?? const <BetterPlayerAsmsTrack>[];
+  /// The engine's renditions, only [_codec]'s when the source has any.
+  List<BetterPlayerAsmsTrack> _rawTracks() {
+    final tracks =
+        _engine()?.betterPlayerAsmsTracks ?? const <BetterPlayerAsmsTrack>[];
+    final codec = _codec;
+    if (codec == null) return tracks;
+    final matching = [
+      for (final track in tracks)
+        if (codec.isIn(track.codecs)) track,
+    ];
+    return matching.isEmpty ? tracks : matching;
+  }
 
   void _emitChanged(FastPixQualityLevel? level, {required bool isAutomatic}) {
     _eventManager.emit(

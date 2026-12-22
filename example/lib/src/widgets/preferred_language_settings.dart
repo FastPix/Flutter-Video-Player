@@ -1,3 +1,4 @@
+import 'package:fastpix_video_player/fastpix_video_player.dart';
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
@@ -10,7 +11,9 @@ import '../theme.dart';
 /// (`setPreferredAudioTrack` / `setPreferredSubtitleTrack`) when it opens.
 ///
 /// Subtitles also have Auto (the video's DEFAULT=YES track, else its first)
-/// and Off (`setSubtitlesOffByDefault`).
+/// and Off (`setSubtitlesOffByDefault`). The video codec is kept here too
+/// (`setPreferredCodec`): Auto, H.264 or H.265, or any typed value, which is
+/// Auto unless it names one of the two.
 class PreferredLanguageSettings extends StatefulWidget {
   const PreferredLanguageSettings({super.key});
 
@@ -21,6 +24,10 @@ class PreferredLanguageSettings extends StatefulWidget {
   /// Whether videos start with subtitles off.
   static bool get subtitlesOff => _subtitlesOff;
 
+  /// The codec videos play in; null leaves it to the player.
+  static FastPixVideoCodec? get savedCodec => _savedCodec;
+
+  static FastPixVideoCodec? _savedCodec;
   static String? _savedAudio;
   static String? _savedSubtitle;
   static bool _subtitlesOff = false;
@@ -47,11 +54,37 @@ class _PreferredLanguageSettingsState extends State<PreferredLanguageSettings> {
   late final TextEditingController _subtitleField = TextEditingController(
     text: PreferredLanguageSettings._savedSubtitle ?? '',
   );
+  late final TextEditingController _codecField = TextEditingController(
+    text: _codecLabel(PreferredLanguageSettings._savedCodec),
+  );
+
+  /// One-tap codec picks; any other value can be typed.
+  static const List<String> _codecOptions = <String>['Auto', 'H.264', 'H.265'];
+
+  /// The names a typed codec is read by. Anything else is automatic.
+  static const Map<String, FastPixVideoCodec> _codecNames = {
+    'h264': FastPixVideoCodec.h264,
+    'h.264': FastPixVideoCodec.h264,
+    'avc': FastPixVideoCodec.h264,
+    'avc1': FastPixVideoCodec.h264,
+    'h265': FastPixVideoCodec.h265,
+    'h.265': FastPixVideoCodec.h265,
+    'hevc': FastPixVideoCodec.h265,
+    'hvc1': FastPixVideoCodec.h265,
+    'hev1': FastPixVideoCodec.h265,
+  };
+
+  static String _codecLabel(FastPixVideoCodec? codec) => switch (codec) {
+    null => 'Auto',
+    FastPixVideoCodec.h264 => 'H.264',
+    FastPixVideoCodec.h265 => 'H.265',
+  };
 
   @override
   void dispose() {
     _audioField.dispose();
     _subtitleField.dispose();
+    _codecField.dispose();
     super.dispose();
   }
 
@@ -75,6 +108,32 @@ class _PreferredLanguageSettingsState extends State<PreferredLanguageSettings> {
       PreferredLanguageSettings._subtitlesOff = false;
     });
     _confirm('Subtitle language', saved);
+  }
+
+  /// Save [value] (or what is typed) as the video codec. Empty, `auto` and
+  /// any value that is not H.264 or H.265 save automatic.
+  void _saveCodec([String? value]) {
+    if (value != null) _codecField.text = value;
+    final typed = _codecField.text.trim();
+    final key = typed.toLowerCase();
+    final codec = _codecNames[key];
+    final known = codec != null || key.isEmpty || key == 'auto';
+    if (key.isEmpty) _codecField.text = 'Auto';
+    setState(() => PreferredLanguageSettings._savedCodec = codec);
+    FocusScope.of(context).unfocus();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(
+            known
+                ? 'Video codec saved: ${_codecLabel(codec)} — videos you '
+                    'open play in it'
+                : '"$typed" is not H.264 or H.265 — Auto is used',
+          ),
+        ),
+      );
   }
 
   /// Start videos with subtitles off; the saved language is cleared.
@@ -168,6 +227,15 @@ class _PreferredLanguageSettingsState extends State<PreferredLanguageSettings> {
                 ),
               ],
             ),
+            const SizedBox(height: 12),
+            _section(
+              title: 'Video codec',
+              field: _codecField,
+              saved: _codecLabel(PreferredLanguageSettings._savedCodec),
+              onSave: _saveCodec,
+              hint: 'Any value — e.g. h264, h265, hevc, avc, auto, av1',
+              options: _codecOptions,
+            ),
           ],
         ),
       ),
@@ -180,6 +248,8 @@ class _PreferredLanguageSettingsState extends State<PreferredLanguageSettings> {
     required String? saved,
     required void Function([String? value]) onSave,
     List<Widget> leading = const <Widget>[],
+    String hint = 'Any language — e.g. English, Hindi, en, hi',
+    List<String> options = _common,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -207,11 +277,11 @@ class _PreferredLanguageSettingsState extends State<PreferredLanguageSettings> {
               child: TextField(
                 controller: field,
                 style: const TextStyle(fontSize: 13),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
-                  hintText: 'Any language — e.g. English, Hindi, en, hi',
-                  hintStyle: TextStyle(fontSize: 12),
-                  border: OutlineInputBorder(),
+                  hintText: hint,
+                  hintStyle: const TextStyle(fontSize: 12),
+                  border: const OutlineInputBorder(),
                 ),
                 onSubmitted: (_) => onSave(),
               ),
@@ -242,12 +312,12 @@ class _PreferredLanguageSettingsState extends State<PreferredLanguageSettings> {
           runSpacing: 4,
           children: <Widget>[
             ...leading,
-            for (final language in _common)
+            for (final option in options)
               ChoiceChip(
                 visualDensity: VisualDensity.compact,
-                label: Text(language, style: const TextStyle(fontSize: 12)),
-                selected: saved?.toLowerCase() == language.toLowerCase(),
-                onSelected: (_) => onSave(language),
+                label: Text(option, style: const TextStyle(fontSize: 12)),
+                selected: saved?.toLowerCase() == option.toLowerCase(),
+                onSelected: (_) => onSave(option),
               ),
           ],
         ),

@@ -13,10 +13,10 @@ final Uri imageUrl = Uri.parse(
 );
 
 /// A non-production stream host, for the derivation tests.
-const String altStreamHost = 'stream.fastpix.co';
+const String altStreamHost = 'stream.example-staging.com';
 
 /// The images origin [altStreamHost] must derive.
-const String altImagesOrigin = 'https://images.fastpix.co';
+const String altImagesOrigin = 'https://images.example-staging.com';
 
 FastPixSpritesheet parse(
   String body, {
@@ -124,9 +124,9 @@ void imagesHostTests() {
       const cases = <String, String>{
         'stream.fastpix.com': 'https://images.fastpix.com',
         altStreamHost: altImagesOrigin,
-        'stream.fastpix.io': 'https://images.fastpix.io',
-        'stream.fastpix.app': 'https://images.fastpix.app',
-        'venus-stream.fastpix.dev': 'https://venus-images.fastpix.dev',
+        'stream.example-dev.com': 'https://images.example-dev.com',
+        'stream.example-app.com': 'https://images.example-app.com',
+        'venus-stream.example-venus.com': 'https://venus-images.example-venus.com',
       };
       cases.forEach((domain, expected) {
         expect(
@@ -157,9 +157,9 @@ void imagesHostTests() {
     test('a scheme or a trailing slash on the domain is tolerated', () {
       // The two shapes that come from pasting a browser URL or a config file.
       for (final domain in <String>[
-        'https://stream.fastpix.co',
-        'stream.fastpix.co/',
-        'https://stream.fastpix.co/',
+        'https://stream.example-staging.com',
+        'stream.example-staging.com/',
+        'https://stream.example-staging.com/',
       ]) {
         expect(
           FastPixPlayerDataSource.hls(
@@ -173,13 +173,13 @@ void imagesHostTests() {
     });
 
     test('the label match ignores case, as host names do', () {
-      // A host name is case-insensitive, so `Stream.fastpix.co` plays exactly
-      // like `stream.fastpix.co`. It must not be the one spelling that
+      // A host name is case-insensitive, so `Stream.example-staging.com` plays exactly
+      // like `stream.example-staging.com`. It must not be the one spelling that
       // silently drops seek previews.
       for (final domain in <String>[
-        'Stream.fastpix.co',
-        'STREAM.FASTPIX.CO',
-        'Venus-Stream.fastpix.dev',
+        'Stream.example-staging.com',
+        'STREAM.EXAMPLE-STAGING.COM',
+        'Venus-Stream.example-venus.com',
       ]) {
         expect(
           FastPixPlayerDataSource.hls(
@@ -193,7 +193,7 @@ void imagesHostTests() {
       expect(
         FastPixPlayerDataSource.hls(
           playbackId: 'abc',
-          customDomain: 'STREAM.FASTPIX.CO',
+          customDomain: 'STREAM.EXAMPLE-STAGING.COM',
         ).imagesHost,
         altImagesOrigin,
       );
@@ -229,8 +229,8 @@ void imagesHostTests() {
       expect(source.imagesHost, altImagesOrigin);
       expect(source.copyWith(title: 't').imagesHost, altImagesOrigin);
       expect(
-        source.copyWith(customDomain: 'stream.fastpix.io').imagesHost,
-        'https://images.fastpix.io',
+        source.copyWith(customDomain: 'stream.example-dev.com').imagesHost,
+        'https://images.example-dev.com',
       );
     });
   });

@@ -109,7 +109,7 @@ void main() {
         FastPixPlayerDataSource.hls(
           playbackId: 'a',
           token: 'tok',
-          customDomain: 'stream.fastpix.co',
+          customDomain: 'stream.example-staging.com',
         ),
         configuration(
           const FastPixPlayerSpritesheetConfiguration(
@@ -119,8 +119,8 @@ void main() {
         ),
       );
       expect(fake.requested.map((u) => u.toString()), <String>[
-        'https://images.fastpix.co/a/advanced-spritesheet.json?interval=10&token=tok',
-        'https://images.fastpix.co/a/advanced-spritesheet.jpg?interval=10&token=tok',
+        'https://images.example-staging.com/a/advanced-spritesheet.json?interval=10&token=tok',
+        'https://images.example-staging.com/a/advanced-spritesheet.jpg?interval=10&token=tok',
       ]);
       expect(fake.requestsFor('/spritesheet.'), isEmpty);
     });

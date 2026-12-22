@@ -5,7 +5,7 @@ import 'package:fastpix_player_example/src/models/demo_stream.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _fromFile = 'from-file';
-const _coHost = 'stream.fastpix.co';
+const _coHost = 'stream.example-staging.com';
 const _comHost = 'stream.fastpix.com';
 
 /// What launch-time seeding does to a stored catalog.
@@ -205,7 +205,7 @@ void main() {
         token: 't',
         drmToken: 'd',
         streamHost: _coHost,
-        drmHost: 'api.fastpix.co',
+        drmHost: 'api.example-staging.com',
       );
       final decoded = SeedCredentials.decodeAll(
         jsonDecode(jsonEncode({'a': credentials.toJson(), 'bad': 3})),
@@ -214,7 +214,7 @@ void main() {
       expect(decoded['a']!.token, 't');
       expect(decoded['a']!.drmToken, 'd');
       expect(decoded['a']!.streamHost, _coHost);
-      expect(decoded['a']!.drmHost, 'api.fastpix.co');
+      expect(decoded['a']!.drmHost, 'api.example-staging.com');
     });
   });
 }

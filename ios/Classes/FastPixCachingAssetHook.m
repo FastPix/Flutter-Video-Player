@@ -87,9 +87,14 @@ static BOOL _fpHookInstalled = NO;
 /// Lives on this class only so it can be copied onto `AVURLAsset`; by the time
 /// it runs, `self` is the asset being initialised.
 - (instancetype)fp_initWithURL:(NSURL *)url options:(NSDictionary *)options {
+    // A master filtered to the preferred video codec is opened from its text,
+    // so AVPlayer never sees the other codec. See FastPixCodecManifests.
+    // Everything below still uses `url`, the one the caller asked for.
+    NSURL *filtered = url ? [FastPixCodecManifests dataURLFor:url] : nil;
+
     // Not recursion: after the exchange this selector holds Apple's original
     // implementation.
-    AVURLAsset *asset = [self fp_initWithURL:url options:options];
+    AVURLAsset *asset = [self fp_initWithURL:(filtered ?: url) options:options];
 
     // This is the only moment an asset and the URL it was built from are both
     // in hand, and `AVAssetResourceLoader` has no back-pointer to its asset.

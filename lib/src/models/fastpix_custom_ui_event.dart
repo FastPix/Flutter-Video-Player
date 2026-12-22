@@ -1,4 +1,6 @@
+import '../enums/fastpix_codec_error_code.dart';
 import '../enums/fastpix_track_error.dart';
+import '../enums/fastpix_video_codec.dart';
 import 'fastpix_audio_track.dart';
 import 'fastpix_player_event.dart';
 import 'fastpix_quality_level.dart';
@@ -47,7 +49,8 @@ class FastPixScrubEndedEvent extends FastPixPlayerEvent {
   }) : super(type: 'scrubEnded');
 }
 
-/// Emitted when quality levels first become available for the loaded media.
+/// Emitted when quality levels first become available for the loaded media,
+/// and again when `setPreferredCodec` changes the list.
 class FastPixQualityLevelsReadyEvent extends FastPixPlayerEvent {
   final List<FastPixQualityLevel> levels;
 
@@ -70,6 +73,53 @@ class FastPixQualityLevelChangedEvent extends FastPixPlayerEvent {
     required this.isAutomatic,
     super.data,
   }) : super(type: 'qualityLevelChanged');
+}
+
+/// Emitted during playback when the codec of the video playing is known, once
+/// for each video loaded, and again when it changes, as it does after
+/// `setPreferredCodec`.
+///
+/// [codec] is what `getCurrentCodec()` returns: the codec playing, not the one
+/// that was set. When the set codec cannot play and the other plays instead,
+/// a `codecFallback` warning is emitted as well.
+class FastPixCodecChangedEvent extends FastPixPlayerEvent {
+  final FastPixVideoCodec codec;
+
+  FastPixCodecChangedEvent({
+    required super.timestamp,
+    required this.codec,
+    super.data,
+  }) : super(type: 'codecChanged');
+}
+
+/// A warning, emitted once for each video loaded when the codec set with
+/// `setPreferredCodec` cannot play it and the other codec plays instead.
+///
+/// [reason] says why: the video has no renditions in [requestedCodec]
+/// (`codecUnavailable`), or this device cannot decode it
+/// (`decoderUnavailable`). Playback goes on in [codec]. An `error` is emitted
+/// only when nothing in the video can play.
+class FastPixCodecFallbackEvent extends FastPixPlayerEvent {
+  /// The codec that was set.
+  final FastPixVideoCodec requestedCodec;
+
+  /// The codec playing instead.
+  final FastPixVideoCodec codec;
+
+  final FastPixCodecErrorCode reason;
+
+  /// For example "H.265 isn't available for this video, so it's playing in
+  /// Auto (H.264)."
+  final String message;
+
+  FastPixCodecFallbackEvent({
+    required super.timestamp,
+    required this.requestedCodec,
+    required this.codec,
+    required this.reason,
+    required this.message,
+    super.data,
+  }) : super(type: 'codecFallback');
 }
 
 /// Emitted when audio tracks become available, and again whenever the list

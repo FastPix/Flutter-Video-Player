@@ -102,11 +102,11 @@ void main() {
     test('is warmed for a source whose stream host derives one', () {
       expect(
         originsFor([
-          source(customDomain: 'stream.fastpix.co'),
+          source(customDomain: 'stream.example-staging.com'),
         ], includeDefaults: false),
         containsAll(<String>[
-          'https://stream.fastpix.co',
-          'https://images.fastpix.co',
+          'https://stream.example-staging.com',
+          'https://images.example-staging.com',
         ]),
       );
     });
@@ -132,11 +132,11 @@ void main() {
         const FastPixPlayerDataSource(
           playbackId: 'live',
           format: FastPixStreamingFormat.hls,
-          customDomain: 'stream.fastpix.co',
+          customDomain: 'stream.example-staging.com',
           streamType: StreamType.live,
         ),
       ], includeDefaults: false);
-      expect(origins, <String>{'https://stream.fastpix.co'});
+      expect(origins, <String>{'https://stream.example-staging.com'});
     });
   });
 

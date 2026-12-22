@@ -7,7 +7,8 @@ import 'package:flutter/services.dart';
 import 'cast_service.dart';
 import 'custom_ui/fastpix_custom_controls.dart';
 import 'playback_config.dart';
-import 'widgets/crop_to_fill_box.dart';
+import 'widgets/codec_status.dart';
+import 'widgets/landscape_video_box.dart';
 import 'widgets/pip_switch.dart';
 import 'widgets/precache_panel.dart';
 import 'widgets/playlist_rail.dart';
@@ -328,7 +329,8 @@ class _WatchScreenState extends State<WatchScreen>
     _controller
       ..setPreferredAudioTrack(PreferredLanguageSettings.savedAudio)
       ..setPreferredSubtitleTrack(PreferredLanguageSettings.savedSubtitle)
-      ..setSubtitlesOffByDefault(PreferredLanguageSettings.subtitlesOff);
+      ..setSubtitlesOffByDefault(PreferredLanguageSettings.subtitlesOff)
+      ..setPreferredCodec(PreferredLanguageSettings.savedCodec);
     WidgetsBinding.instance.addObserver(this);
     // Attach the app's cast controller so the custom transport's cast glyph
     // (and `toggleCast()`/`isCasting`) work. The app owns its lifecycle.
@@ -378,6 +380,13 @@ class _WatchScreenState extends State<WatchScreen>
     _controller.addEventListener(
       FastPixPlayerEventTypes.ready,
       _onSourceReady,
+    );
+    // The codec chosen on the home screen could not play this video and the
+    // other one plays instead. Listened for before the first load, which can
+    // send it.
+    _controller.addEventListener(
+      FastPixPlayerEventTypes.codecFallback,
+      _onCodecFallback,
     );
     // The demo rolls on by default, as it did before this moved into the SDK.
     _controller.autoPlayNext = true;
@@ -541,6 +550,16 @@ class _WatchScreenState extends State<WatchScreen>
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// The codec set could not play the video; the other one plays instead.
+  /// Shown in the codec panel, not as a snackbar.
+  void _onCodecFallback(FastPixPlayerEvent event) {
+    if (event is! FastPixCodecFallbackEvent || !mounted) return;
+    setState(() => _codecFallback = event);
+  }
+
+  /// The last `codecFallback` warning, for the codec panel.
+  FastPixCodecFallbackEvent? _codecFallback;
+
   /// A PiP window opened or closed: what this page renders depends on it.
   void _onPipChanged(FastPixPlayerEvent event) {
     if (mounted) setState(() {});
@@ -597,6 +616,10 @@ class _WatchScreenState extends State<WatchScreen>
     _controller.removeEventListener(
       FastPixPlayerEventTypes.ready,
       _onSourceReady,
+    );
+    _controller.removeEventListener(
+      FastPixPlayerEventTypes.codecFallback,
+      _onCodecFallback,
     );
     _controller.dispose();
     super.dispose();
@@ -717,6 +740,12 @@ class _WatchScreenState extends State<WatchScreen>
               SliverToBoxAdapter(child: _buildMeta(isCasting)),
               SliverToBoxAdapter(child: _buildActions()),
               SliverToBoxAdapter(child: PipSwitch(controller: _controller)),
+              SliverToBoxAdapter(
+                child: CodecStatus(
+                  controller: _controller,
+                  fallback: _codecFallback,
+                ),
+              ),
               SliverToBoxAdapter(child: _buildVolumeSpeedTestPanel()),
               SliverToBoxAdapter(child: _buildTrackLanguageTestPanel()),
               SliverToBoxAdapter(child: _buildPrerenderPanel()),
@@ -788,9 +817,9 @@ class _WatchScreenState extends State<WatchScreen>
                       ),
                       child: Stack(
                         children: [
-                          // A landscape video fills a taller 4:3 box with its
-                          // sides cropped; a vertical one is unchanged.
-                          CropToFillBox(
+                          // 16:9 for a landscape video; a vertical one keeps
+                          // its own shape.
+                          LandscapeVideoBox(
                             child: FastPixVideoSurface(
                               key: _surfaceKey,
                               controller: _controller,

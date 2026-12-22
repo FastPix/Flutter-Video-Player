@@ -19,13 +19,19 @@ import 'widgets/fastpix_player_slots.dart';
 import 'managers/fastpix_spritesheet_manager.dart';
 import 'managers/fastpix_volume_manager.dart';
 import 'models/valid_events.dart';
+import 'utils/fastpix_codec_bridge.dart';
+import 'utils/fastpix_codec_error.dart';
+import 'utils/fastpix_codec_names.dart';
+import 'utils/fastpix_manifest_codec_filter.dart';
 import 'utils/fastpix_fairplay_bridge.dart';
+import 'utils/fastpix_widevine_bridge.dart';
 import 'utils/fastpix_aspect_ratio.dart';
 import 'utils/fastpix_preferred_track.dart';
 import 'utils/fastpix_subtitles_layout.dart';
 import 'utils/fastpix_sdk_version.dart';
 import 'utils/fastpix_buffering_guard.dart';
 import 'utils/fastpix_loop_seek_guard.dart';
+import 'utils/fastpix_metrics_observer.dart';
 import 'utils/fastpix_prerender_channel.dart';
 
 // Custom-UI mechanism (additive). The managers, models, events, enum and cast
@@ -34,7 +40,7 @@ import 'utils/fastpix_prerender_channel.dart';
 // above, which now re-exports them. Nothing existing above is changed.
 
 /// Controller for FastPix Player
-class FastPixPlayerController implements PlayerObserver {
+class FastPixPlayerController {
   FastPixPlayerController() {
     // Every event this player emits says which item it describes, including
     // the ones the managers raise. One place to get right.
@@ -851,6 +857,482 @@ class FastPixPlayerController implements PlayerObserver {
   /// Whether quality selection is automatic.
   bool get isQualityAuto => _qualityManager.isAuto;
 
+  FastPixVideoCodec? _preferredCodec;
+
+  /// The URL registered on iOS to open from a master filtered to one codec,
+  /// for the current source. See [FastPixCodecBridge.registerFiltered].
+  String? _codecManifestUrl;
+
+  /// The codec the current source's master was filtered to on iOS, or null
+  /// when it plays the master as served.
+  FastPixVideoCodec? _codecFilteredTo;
+
+  /// Whether the current source was given only [_playedCodec]'s renditions
+  /// on a device without a decoder for it, so that a playback error is the
+  /// codec's.
+  bool _codecDecoderMissing = false;
+
+  /// The codec played instead of [_preferredCodec] for the current source,
+  /// since that one cannot play it, or null.
+  FastPixVideoCodec? _fallbackCodec;
+
+  /// The codecs the current source's master offers, when it was read before
+  /// loading.
+  Set<FastPixVideoCodec> _codecsOffered = const {};
+
+  /// The codec set, or the one played in its place.
+  FastPixVideoCodec? get _playedCodec => _fallbackCodec ?? _preferredCodec;
+
+  /// The codec played when none is set, once asked.
+  FastPixVideoCodec? _automaticCodec;
+
+  /// Whether a source is loading, and the codec that was set when it began.
+  bool _loadRunning = false;
+  FastPixVideoCodec? _codecAtLoad;
+
+  bool get _codecChangedInLoad => _preferredCodec != _codecAtLoad;
+
+  /// Play [codec] when it can, or with null, the best codec this device
+  /// decodes.
+  ///
+  /// - **Null (automatic, the default):** H.265 when the device decodes it in
+  ///   hardware and the video has it, otherwise H.264.
+  /// - **[FastPixVideoCodec.h264] or [FastPixVideoCodec.h265]:** that codec,
+  ///   when the video has it and the device decodes it. Otherwise the other
+  ///   codec plays and a [FastPixCodecFallbackEvent] warning is emitted. Only
+  ///   when nothing in the video can play is a [FastPixPlayerErrorEvent] with
+  ///   a [FastPixCodecErrorCode] emitted.
+  ///
+  /// [getQualityLevels] lists only the levels of the codec that plays, so each
+  /// resolution is listed once, and `qualityLevelsReady` is emitted again when
+  /// a change alters the list. [getCurrentCodec] reads the codec playing, and
+  /// `codecChanged` is emitted when it changes.
+  ///
+  /// Applies to every video this player loads, and at once to the current
+  /// one. With a codec set the master playlist is read before each video
+  /// loads, to know whether it has that codec. On iOS, where AVPlayer has no
+  /// codec preference, a video in both codecs is opened from a master with
+  /// only [codec]'s renditions, so a change during playback reloads it at its
+  /// position. After a codec error, a change loads the
+  /// video again.
+  void setPreferredCodec(FastPixVideoCodec? codec) {
+    if (_disposed || codec == _preferredCodec) return;
+    _preferredCodec = codec;
+    // Decided again for the new codec.
+    _fallbackCodec = null;
+    // The current source is about to be replaced: the load applies the codec
+    // to the new one. See [_loadForCodec].
+    if (_loadRunning) return;
+    final source = _dataSource;
+    if (fastPixIsCodecError(_lastError) && source != null) {
+      unawaited(_reloadKeepingSubtitle(source));
+      return;
+    }
+    final player = _betterPlayerController;
+    if (player == null) return;
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      unawaited(_reloadForCodec(player));
+    } else {
+      unawaited(_applyPreferredCodec(player));
+    }
+  }
+
+  /// The codec of the video playing now, as the platform player reports it:
+  /// on Android the format being decoded, on iOS the playing item's format or
+  /// the rendition it is streaming.
+  ///
+  /// Null before the video is ready, after a codec error,
+  /// and when the platform cannot say. On iOS, when AVPlayer cannot say, the
+  /// codec the video was opened to play.
+  Future<FastPixVideoCodec?> getCurrentCodec() async {
+    final player = _betterPlayerController;
+    if (_disposed || player == null) return null;
+    if (fastPixIsCodecError(_lastError)) return null;
+    if (!(player.isVideoInitialized() ?? false)) return null;
+    final playing = await FastPixCodecBridge.playing(player);
+    if (playing != null || defaultTargetPlatform != TargetPlatform.iOS) {
+      return playing;
+    }
+    if (_disposed || !identical(player, _betterPlayerController)) return null;
+    return _openedCodec(player);
+  }
+
+  /// The codec last sent with `codecChanged` for the current source.
+  FastPixVideoCodec? _announcedCodec;
+
+  /// Emit `codecChanged` when the codec playing is not the one last sent.
+  ///
+  /// Run on the progress tick, since a codec is known only once the player
+  /// decodes it, and only while something listens: reading it asks the
+  /// platform.
+  Future<void> _announceCodec() async {
+    if (!_isListenedTo(FastPixPlayerEventTypes.codecChanged)) return;
+    final player = _betterPlayerController;
+    final codec = await getCurrentCodec();
+    if (codec == null || codec == _announcedCodec) return;
+    // Another source took over while the platform answered.
+    if (_disposed || !identical(player, _betterPlayerController)) return;
+    _announcedCodec = codec;
+    _eventManager.emit(
+      FastPixCodecChangedEvent(timestamp: DateTime.now(), codec: codec),
+    );
+  }
+
+  /// On iOS, the codec [player] was opened to play: the only one its
+  /// renditions are in, the one its master was filtered to, or with both the
+  /// automatic one, which is the one AVPlayer picks.
+  FastPixVideoCodec? _openedCodec(BetterPlayerController player) {
+    final offered = _codecsOf(player);
+    if (offered.length < 2) return offered.isEmpty ? null : offered.single;
+    return _codecFilteredTo ?? _automaticCodec;
+  }
+
+  /// The video codecs [player]'s listed renditions declare.
+  Set<FastPixVideoCodec> _codecsOf(BetterPlayerController player) => {
+    for (final track in player.betterPlayerAsmsTracks)
+      ...FastPixCodecNames.allIn(track.codecs),
+  };
+
+  /// On iOS, load the current video again at its position so it opens from a
+  /// master filtered to the new codec. Skipped when it would open the same: a
+  /// video not in both codecs.
+  Future<void> _reloadForCodec(BetterPlayerController player) async {
+    final source = _dataSource;
+    if (source == null) return;
+    if (!_opensDifferently(player)) {
+      // Opened as it has to be: the list is brought in line, and a codec the
+      // video lacks is reported.
+      unawaited(_applyPreferredCodec(player));
+      return;
+    }
+    final wasPlaying = isPlaying;
+    final position = getCurrentPosition() ?? Duration.zero;
+    await _reloadKeepingSubtitle(
+      position > Duration.zero ? source.copyWith(startAt: position) : source,
+    );
+    if (_disposed || !wasPlaying) return;
+    // Without autoplay the reload only prepares; the viewer was watching.
+    if (!isPlayerAutoPlayOn()) await _betterPlayerController?.play();
+  }
+
+  /// Whether, on iOS, [player]'s source would now open from another master
+  /// than the one it was opened from.
+  bool _opensDifferently(BetterPlayerController player) {
+    final codec = _preferredCodec;
+    return codec == null
+        ? _codecFilteredTo != null
+        : codec != _codecFilteredTo && _offersBothCodecs(player);
+  }
+
+  /// Run [load], and again when the codec was changed meanwhile and the
+  /// source has to be opened differently for it, for as long as [isCurrent].
+  Future<void> _loadForCodec(
+    Future<void> Function() load, {
+    required bool Function() isCurrent,
+  }) async {
+    _loadRunning = true;
+    try {
+      do {
+        _codecAtLoad = _preferredCodec;
+        await load();
+      } while (isCurrent() && _mustLoadAgainForCodec());
+      final player = _betterPlayerController;
+      if (player != null && _codecChangedInLoad) {
+        unawaited(_applyPreferredCodec(player));
+      }
+    } finally {
+      _loadRunning = false;
+    }
+  }
+
+  bool _mustLoadAgainForCodec() {
+    if (!_codecChangedInLoad) return false;
+    final player = _betterPlayerController;
+    // Nothing was played: the load runs again, for the new codec.
+    if (player == null) return true;
+    return defaultTargetPlatform == TargetPlatform.iOS &&
+        _opensDifferently(player);
+  }
+
+  /// Whether [player]'s renditions, once listed, are in both H.264 and H.265.
+  /// True while they are not listed yet, since that cannot be ruled out.
+  bool _offersBothCodecs(BetterPlayerController player) {
+    final tracks = player.betterPlayerAsmsTracks;
+    if (tracks.isEmpty) return true;
+    return _codecsOf(player).length == FastPixVideoCodec.values.length;
+  }
+
+  /// Before [dataSource] loads, with a codec set: read its master to learn
+  /// which codec to play and, on iOS, register it filtered to that codec
+  /// before the engine builds its player.
+  ///
+  /// The codec set plays when the video has it and, on iOS, the device
+  /// decodes it; otherwise the other codec does, with a warning. Android
+  /// answers whether it decodes it when the codec is applied.
+  ///
+  /// A master that cannot be read is not a failure: the load goes ahead and
+  /// the renditions are checked once the engine has listed them.
+  Future<void> _prepareCodec(FastPixPlayerDataSource dataSource) async {
+    final previous = _codecManifestUrl;
+    _codecManifestUrl = null;
+    _codecFilteredTo = null;
+    _codecDecoderMissing = false;
+    _fallbackCodec = null;
+    _codecsOffered = const {};
+    final codec = _preferredCodec;
+    FastPixVideoCodec? played = codec;
+    String? url;
+    if (codec != null) {
+      final opened = await _openCodecFor(dataSource, codec);
+      played = opened.played;
+      url = opened.url;
+    }
+    // Re-registering the same URL replaced it; any other is stale.
+    if (previous != null && previous != url) {
+      unawaited(FastPixCodecBridge.clearManifest(previous));
+    }
+    if (url != null) _keepCodecManifest(url, played);
+  }
+
+  /// For [_prepareCodec], with [codec] set: the codec [dataSource] opens in,
+  /// and the URL of its master filtered to it, when the master was read.
+  Future<({FastPixVideoCodec played, String? url})> _openCodecFor(
+    FastPixPlayerDataSource dataSource,
+    FastPixVideoCodec codec,
+  ) async {
+    final ios = defaultTargetPlatform == TargetPlatform.iOS;
+    final other = _otherCodec(codec);
+    final manifest = await FastPixCodecBridge.fetchMaster(dataSource);
+    final offered =
+        manifest == null
+            ? const <FastPixVideoCodec>{}
+            : fastPixManifestCodecs(manifest);
+    final reason = await _codecFallbackReason(codec, offered, ios: ios);
+    final played = reason == null ? codec : other;
+    final url =
+        manifest == null
+            ? null
+            : await FastPixCodecBridge.registerFiltered(
+              dataSource,
+              played,
+              manifest,
+            );
+    // Given only H.265, a device without its decoder fails on it: nothing
+    // in the video can play.
+    if (ios && played == FastPixVideoCodec.h265) {
+      _codecDecoderMissing = !await FastPixCodecBridge.hardwareDecodesHevc();
+    }
+    // Changed meanwhile: the source is loaded again for the new codec.
+    if (!_disposed && codec == _preferredCodec) {
+      _codecsOffered = offered;
+      if (reason != null) _fallBackTo(other, reason);
+    }
+    return (played: played, url: url);
+  }
+
+  /// Why [codec] cannot play a video whose master offers [offered], or null
+  /// when it can.
+  static Future<FastPixCodecErrorCode?> _codecFallbackReason(
+    FastPixVideoCodec codec,
+    Set<FastPixVideoCodec> offered, {
+    required bool ios,
+  }) async {
+    if (offered.isNotEmpty && !offered.contains(codec)) {
+      return FastPixCodecErrorCode.codecUnavailable;
+    }
+    if (ios &&
+        codec == FastPixVideoCodec.h265 &&
+        offered.contains(_otherCodec(codec)) &&
+        !await FastPixCodecBridge.hardwareDecodesHevc()) {
+      return FastPixCodecErrorCode.decoderUnavailable;
+    }
+    return null;
+  }
+
+  static FastPixVideoCodec _otherCodec(FastPixVideoCodec codec) =>
+      codec == FastPixVideoCodec.h264
+          ? FastPixVideoCodec.h265
+          : FastPixVideoCodec.h264;
+
+  /// Whether [player]'s source has renditions in [codec], as its master read
+  /// before loading or its listed renditions say.
+  bool _offersCodec(BetterPlayerController player, FastPixVideoCodec codec) =>
+      _codecsOffered.contains(codec) || _codecsOf(player).contains(codec);
+
+  /// Play [codec] in place of the one set, and warn once that it does, for
+  /// [reason]. Going back to the codec set is no fallback.
+  void _fallBackTo(FastPixVideoCodec codec, FastPixCodecErrorCode reason) {
+    final requested = _preferredCodec;
+    if (_disposed || requested == null) return;
+    if (codec == requested) {
+      _fallbackCodec = null;
+      return;
+    }
+    if (_fallbackCodec == codec) return;
+    _fallbackCodec = codec;
+    _eventManager.emit(
+      FastPixCodecFallbackEvent(
+        timestamp: DateTime.now(),
+        requestedCodec: requested,
+        codec: codec,
+        reason: reason,
+        message: fastPixCodecFallbackMessage(reason, requested, codec),
+      ),
+    );
+  }
+
+  /// Hold the filtered master registered at [url] for the load under way, or
+  /// clear it when the controller was disposed while it was being made.
+  void _keepCodecManifest(String url, FastPixVideoCodec? codec) {
+    if (_disposed) {
+      unawaited(FastPixCodecBridge.clearManifest(url));
+      return;
+    }
+    _codecManifestUrl = url;
+    _codecFilteredTo = codec;
+  }
+
+  /// Whether a load has codec work to do first: a codec is set, or one set
+  /// before has to be undone.
+  bool get _needsCodecPreparation =>
+      _preferredCodec != null ||
+      _codecManifestUrl != null ||
+      _codecDecoderMissing;
+
+  /// Give [player] the codec to play, list that codec's levels, and fall
+  /// back to the other codec when the one set cannot play.
+  ///
+  /// With [announce], `qualityLevelsReady` is emitted even when the list did
+  /// not change.
+  Future<void> _applyPreferredCodec(
+    BetterPlayerController player, {
+    bool announce = false,
+  }) async {
+    final codec = _preferredCodec;
+    bool current() =>
+        !_disposed &&
+        identical(_betterPlayerController, player) &&
+        codec == _preferredCodec;
+    if (codec != null) _fallBackIfCodecMissing(player);
+    var played =
+        _playedCodec ??
+        (_automaticCodec ??= await FastPixCodecBridge.automatic());
+    if (!current()) return;
+    // Android only: ExoPlayer's preference. On iOS the codec was decided when
+    // the source was opened.
+    final decodable = await FastPixCodecBridge.apply(
+      player,
+      played,
+      strict: codec != null,
+      isCurrent: current,
+    );
+    if (!current()) return;
+    if (codec != null && decodable == false) {
+      final next = await _fallBackForDecoder(player, played, current);
+      if (next == null) return;
+      played = next;
+    }
+    await _listLevelsFor(played, announce: announce, isCurrent: current);
+  }
+
+  /// For [_applyPreferredCodec], when this device does not decode [played]:
+  /// the codec to list levels for, or null once [isCurrent] no longer holds.
+  Future<FastPixVideoCodec?> _fallBackForDecoder(
+    BetterPlayerController player,
+    FastPixVideoCodec played,
+    bool Function() isCurrent,
+  ) async {
+    // Not decoded here: the other codec plays when the video has it and
+    // this device decodes it.
+    final other = _otherCodec(played);
+    final offered = _offersCodec(player, other);
+    final usable =
+        offered &&
+        await FastPixCodecBridge.apply(
+              player,
+              other,
+              strict: true,
+              isCurrent: isCurrent,
+            ) ==
+            true;
+    if (!isCurrent()) return null;
+    if (usable) {
+      _fallBackTo(other, FastPixCodecErrorCode.decoderUnavailable);
+      return other;
+    }
+    // Nothing in the video can play: given [played] only, the player
+    // fails on it, and that is reported as the codec's error.
+    if (offered) {
+      await FastPixCodecBridge.apply(
+        player,
+        played,
+        strict: true,
+        isCurrent: isCurrent,
+      );
+      if (!isCurrent()) return null;
+    }
+    _codecDecoderMissing = true;
+    return played;
+  }
+
+  /// List [played]'s levels, and emit `qualityLevelsReady` when they changed
+  /// or with [announce].
+  Future<void> _listLevelsFor(
+    FastPixVideoCodec played, {
+    required bool announce,
+    required bool Function() isCurrent,
+  }) async {
+    final before = _qualityManager.getLevels();
+    await _qualityManager.setCodec(played);
+    if (!isCurrent() || !_qualityTracksReady) return;
+    final levels = _qualityManager.getLevels();
+    if (!announce && listEquals(levels, before)) return;
+    _eventManager.emit(
+      FastPixQualityLevelsReadyEvent(timestamp: DateTime.now(), levels: levels),
+    );
+  }
+
+  /// With a codec set, fall back to the other codec when [player]'s listed
+  /// renditions have none in the one played but some in the other. Whether
+  /// it did.
+  ///
+  /// The check made before loading covers this, unless the master could not
+  /// be read then.
+  bool _fallBackIfCodecMissing(BetterPlayerController player) {
+    final played = _playedCodec;
+    if (_preferredCodec == null || played == null) return false;
+    final offered = _codecsOf(player);
+    if (offered.isEmpty || offered.contains(played)) return false;
+    final other = _otherCodec(played);
+    if (!offered.contains(other)) return false;
+    _fallBackTo(other, FastPixCodecErrorCode.codecUnavailable);
+    return true;
+  }
+
+  /// Report that nothing in the video can play: the codec played failed to
+  /// decode.
+  void _failForCodec(
+    FastPixCodecErrorCode code, {
+    String? underlyingError,
+    BetterPlayerEvent? event,
+  }) {
+    final codec = _playedCodec;
+    // Reported once: a failed engine player repeats its error on every change
+    // of its value, pausing it included.
+    if (codec == null || fastPixIsCodecError(_lastError)) return;
+    final error = fastPixCodecError(
+      code,
+      codec,
+      underlyingError: underlyingError,
+    );
+    _tryDispatch(
+      PlayerEvent.error,
+      event: event,
+      errorModel: ErrorModel(error.message, code.code),
+      () => error,
+    );
+  }
+
   /// Available audio tracks.
   List<FastPixAudioTrack> getAudioTracks() => _audioManager.getTracks();
 
@@ -1342,6 +1824,13 @@ class FastPixPlayerController implements PlayerObserver {
     final prepared = _betterPlayerController?.isVideoInitialized() ?? false;
     if (!_qualityTracksReady && _qualityManager.hasTracks && prepared) {
       _qualityTracksReady = true;
+      final player = _betterPlayerController;
+      // A set codec the video lacks, when its master could not be read before
+      // loading: the other codec plays, and its levels are listed.
+      if (player != null && _fallBackIfCodecMissing(player)) {
+        unawaited(_applyPreferredCodec(player, announce: true));
+        return;
+      }
       _eventManager.emit(
         FastPixQualityLevelsReadyEvent(
           timestamp: DateTime.now(),
@@ -1969,6 +2458,12 @@ class FastPixPlayerController implements PlayerObserver {
   /// exist — so every use has to tolerate its absence: a controller must be
   /// disposable whether or not it was ever successfully initialized.
   FastPixMetrics? _fastPixMetrics;
+
+  /// What the current metrics session reads playback from.
+  FastPixMetricsObserver? _metricsObserver;
+
+  /// Whether the current metrics session has been sent its view start.
+  bool _metricsViewBegun = false;
   ErrorModel? _errorModel;
   FastPixDrmException? _lastDrmError;
   FastPixPlayerErrorEvent? _lastError;
@@ -2069,11 +2564,14 @@ class FastPixPlayerController implements PlayerObserver {
       // this load has nothing left to do.
       if (_disposed) return;
       if (request != _loadRequestId) return;
-      await _performLoad(
-        dataSource,
-        configuration: configuration,
-        adoptPreloaded: adoptPreloaded,
-        request: request,
+      await _loadForCodec(
+        () => _performLoad(
+          dataSource,
+          configuration: configuration,
+          adoptPreloaded: adoptPreloaded,
+          request: request,
+        ),
+        isCurrent: () => !_disposed && request == _loadRequestId,
       );
     }();
 
@@ -2527,6 +3025,21 @@ class FastPixPlayerController implements PlayerObserver {
     // costs the viewer the source that is playing.
     _validateDrm(dataSource);
 
+    // With a codec set, the codec to play is decided from the master: the
+    // one set, or the other with a warning when the video lacks it or the
+    // device cannot decode it. On iOS the master filtered to that codec is
+    // registered before any player is built, so AVPlayer never sees the other
+    // codec; a warm or prerendered player was built from the full master, so
+    // it is not adopted for such a source.
+    //
+    // Awaited only when a codec is set, or one set before has to be undone, so
+    // a load without one keeps its timing exactly.
+    if (_needsCodecPreparation) {
+      await _prepareCodec(dataSource);
+      if (_disposed) return;
+    }
+    final adopt = adoptPreloaded && _codecManifestUrl == null;
+
     // A prerendered or warm player for this source can take over with the
     // outgoing player still on screen. Anything else — including every case in
     // which prerendering is off — takes the path below, unchanged.
@@ -2534,7 +3047,7 @@ class FastPixPlayerController implements PlayerObserver {
     final pendingClaim = _claimFor(
       dataSource,
       configuration,
-      adoptPreloaded: adoptPreloaded,
+      adoptPreloaded: adopt,
     );
     // Awaited only when there is a warm player to hand over, so a load with
     // nothing to hand over keeps today's timing exactly.
@@ -2586,6 +3099,12 @@ class FastPixPlayerController implements PlayerObserver {
     await FastPixFairPlayBridge.configure(dataSource);
     if (_disposed) return;
 
+    // Widevine only, Android only, and before the engine is given the source:
+    // decides whether it plays through the L1 patches. Best effort the same
+    // way — on any other device it plays on the engine's own path (L3).
+    await FastPixWidevineBridge.configure(dataSource);
+    if (_disposed) return;
+
     final betterPlayerDataSource = dataSource.toBetterPlayerDataSource();
     // The master names every subtitle track; kept so the menu can list them
     // all even if the network drops before the engine reads each one.
@@ -2603,8 +3122,29 @@ class FastPixPlayerController implements PlayerObserver {
     // parameter: the two differ when the caller passes null, and using the
     // parameter would make every adoption fail to match.
     final BetterPlayerController? preloaded =
-        handedOver ?? (adoptPreloaded ? _consumePreloaded(dataSource) : null);
+        handedOver ?? (adopt ? _consumePreloaded(dataSource) : null);
 
+    final player = _installEnginePlayer(
+      dataSource,
+      preloaded: preloaded,
+      configuration: betterPlayerConfiguration,
+      engineDataSource: betterPlayerDataSource,
+      startAt: startAt,
+    );
+    if (player == null) return;
+
+    await _activateEngine(dataSource, player);
+  }
+
+  /// Make [preloaded], or a new engine player when there is none, the active
+  /// player and start it. Null when the controller was disposed meanwhile.
+  BetterPlayerController? _installEnginePlayer(
+    FastPixPlayerDataSource dataSource, {
+    required BetterPlayerController? preloaded,
+    required BetterPlayerConfiguration configuration,
+    required BetterPlayerDataSource engineDataSource,
+    required Duration? startAt,
+  }) {
     _startedFromWarmPlayer = preloaded != null;
 
     // After the adoption decision, never before it. An adopted player already
@@ -2616,11 +3156,7 @@ class FastPixPlayerController implements PlayerObserver {
     }
     final player =
         preloaded ??
-        _buildEnginePlayer(
-          betterPlayerConfiguration,
-          betterPlayerDataSource,
-          startAt,
-        );
+        _buildEnginePlayer(configuration, engineDataSource, startAt);
 
     // Disposal can have landed between the guard above and here — the engine
     // constructor runs synchronously but adoption does not. A player built for
@@ -2628,25 +3164,25 @@ class FastPixPlayerController implements PlayerObserver {
     // nobody, so it goes straight back.
     if (_disposed) {
       player.dispose(forceDispose: true);
-      return;
+      return null;
     }
 
     _betterPlayerController = player;
     // The viewer's speed and volume, not the engine's defaults.
     unawaited(_applyStoredPlaybackSettings(player));
     if (preloaded != null) {
-      _adoptPreloadedController(preloaded, betterPlayerConfiguration, startAt);
+      // A gated Widevine warm (L1) holds back its secure decoder until now;
+      // the outgoing player was released above, so this one may start it. A
+      // no-op for every other warm player.
+      unawaited(FastPixWidevineBridge.openGate(preloaded));
+      _adoptPreloadedController(preloaded, configuration, startAt);
     } else if (startAt != null) {
       unawaited(
-        _startFrom(
-          player,
-          startAt,
-          play: betterPlayerConfiguration.autoPlay,
-        ),
+        _startFrom(player, startAt, play: configuration.autoPlay),
       );
     }
 
-    await _activateEngine(dataSource, player);
+    return player;
   }
 
   /// A new engine player for a cold start.
@@ -2693,6 +3229,9 @@ class FastPixPlayerController implements PlayerObserver {
       subtitles.isCompact = () => _subtitlesCompact(player);
     }
     _setupEventListeners();
+    // A new player, warmed ones included, knows nothing of the codec, set or
+    // automatic, and the list follows the codec it plays.
+    unawaited(_applyPreferredCodec(player));
     // The saved languages apply as soon as the tracks are known, before the
     // first frame, rather than on the first progress tick of playback.
     _startTrackWatch();
@@ -2765,6 +3304,7 @@ class FastPixPlayerController implements PlayerObserver {
     _isEndedCalled = false;
     _lastEndedAt = null;
     _lastSeekAt = null;
+    _announcedCodec = null;
     // A different video has different intrinsic dimensions.
     _lastVideoSourceWidth = 0;
     _lastVideoSourceHeight = 0;
@@ -2828,6 +3368,7 @@ class FastPixPlayerController implements PlayerObserver {
   ) async {
     final previous = _fastPixMetrics;
     _fastPixMetrics = null;
+    _metricsViewBegun = false;
     if (previous != null) {
       try {
         await previous.dispose(true);
@@ -2849,25 +3390,25 @@ class FastPixPlayerController implements PlayerObserver {
           beaconUrl ?? '',
         );
 
+    final observer = FastPixMetricsObserver(this, dataSource);
+    _metricsObserver = observer;
     _fastPixMetrics =
         FastPixMetricsBuilder()
-            .setPlayerObserver(this)
+            .setPlayerObserver(observer)
             .setMetricsConfiguration(
               MetricsConfiguration(
                 workspaceId: workspaceId,
                 beaconUrl: beaconUrl,
                 viewerId: viewerId,
                 videoData: VideoData(
-                  video?.title ?? na,
-                  video?.videoId ?? na,
-                  dataSource.url,
-                  video?.thumbnailUrl ?? na,
+                  videoTitle: video?.title ?? na,
+                  videoId: video?.videoId ?? na,
+                  videoSourceUrl: dataSource.url,
+                  videoThumbnail: video?.thumbnailUrl ?? na,
+                  fpPlaybackId: dataSource.playbackId,
                 ),
-                playerData: PlayerData("fastpix-player", fastPixSdkVersion),
-                customData:
-                    customData
-                        ?.map((element) => CustomData(value: element))
-                        .toList(),
+                playerData: PlayerData(fastPixPlayerName, fastPixSdkVersion),
+                customData: fastPixMetricsCustomData(customData),
               ),
             )
             .build();
@@ -3275,6 +3816,12 @@ class FastPixPlayerController implements PlayerObserver {
 
   /// Beacon the transition to metrics, then emit the built event to listeners.
   void _emitDispatched(PlayerEvent next, Function eventBuilder) {
+    if (next == PlayerEvent.play && !_metricsViewBegun) {
+      // The core SDK no longer opens the view on the first play by itself.
+      _metricsViewBegun = true;
+      _beacon(() => _fastPixMetrics?.dispatchEvent(PlayerEvent.playerReady));
+      _beacon(() => _fastPixMetrics?.dispatchEvent(PlayerEvent.viewBegin));
+    }
     // A failing metrics beacon must never suppress the player's own events,
     // least of all the error ones. The beacon is asynchronous, so a synchronous
     // catch is not enough: an unreachable endpoint rejects its future long
@@ -3315,6 +3862,20 @@ class FastPixPlayerController implements PlayerObserver {
   void _handlePlaybackException(BetterPlayerEvent event) {
     final rawError = event.parameters?['exception']?.toString();
     final drmEnabled = _dataSource?.drmEnabled ?? false;
+
+    // Given only the set codec's renditions on a device without a decoder for
+    // it, the player fails to decode them: its error is reported as that,
+    // with the player's own text kept as the underlying error.
+    if (_codecDecoderMissing &&
+        _preferredCodec != null &&
+        !_looksOffline(rawError)) {
+      _failForCodec(
+        FastPixCodecErrorCode.decoderUnavailable,
+        underlyingError: rawError,
+        event: event,
+      );
+      return;
+    }
 
     // Armed before the error is classified, so it is still reported as the
     // error it is — the retry is in addition to that, not instead of it.
@@ -3419,6 +3980,7 @@ class FastPixPlayerController implements PlayerObserver {
   /// one, so the order of these blocks is significant.
   void _handleProgressTick() {
     _reportFirstFrameOnce();
+    _metricsObserver?.capture();
     updatePlayerDimensions();
     _reportVideoShapeToPip();
     if (_lastDispatchedEvent == PlayerEvent.buffering) {
@@ -3449,6 +4011,7 @@ class FastPixPlayerController implements PlayerObserver {
     // Custom-UI additions. Side-effect free with respect to the state machine
     // above: they only publish a snapshot and emit one-shot track-ready events.
     _detectTrackReadiness();
+    unawaited(_announceCodec());
     // Skip detection rides this tick rather than a timer of its own: the tick
     // already fires during playback and already carries a position, and its
     // cadence is the resolution at which a skip control needs to appear. It is
@@ -4052,6 +4615,11 @@ class FastPixPlayerController implements PlayerObserver {
   /// Dispose the controller
   Future<void> dispose() async {
     _disposed = true;
+    final codecManifestUrl = _codecManifestUrl;
+    _codecManifestUrl = null;
+    if (codecManifestUrl != null) {
+      unawaited(FastPixCodecBridge.clearManifest(codecManifestUrl));
+    }
     // Ahead of the engine's release: a hand-off in progress gives up both
     // players, and the hidden one goes with this controller.
     FastPixPrerenderManager.instance.forget(_prerenderOwner);
@@ -4157,12 +4725,10 @@ class FastPixPlayerController implements PlayerObserver {
     );
   }
 
-  @override
   ErrorModel? getPlayerError() {
     return _errorModel;
   }
 
-  @override
   bool isPlayerAutoPlayOn() {
     // The host's setting, not the engine's: warmed players and those given a
     // start position are built with the engine's autoplay off and started by
@@ -4170,32 +4736,26 @@ class FastPixPlayerController implements PlayerObserver {
     return _configuration?.controlsConfiguration.autoPlay ?? false;
   }
 
-  @override
   bool isPlayerFullScreen() {
     return betterPlayerController?.isFullScreen ?? false;
   }
 
-  @override
   bool isPlayerPaused() {
     return betterPlayerController?.isPlaying() == false;
   }
 
-  @override
   bool isVideoSourceLive() {
     return betterPlayerController?.isLiveStream() ?? false;
   }
 
-  @override
   double playerHeight() {
     return _playerHeight;
   }
 
-  @override
   String playerLanguageCode() {
     return 'en';
   }
 
-  @override
   Future<int> playerPlayHeadTime() async {
     try {
       final position =
@@ -4206,19 +4766,16 @@ class FastPixPlayerController implements PlayerObserver {
     }
   }
 
-  @override
   bool playerPreLoadOn() {
     // BetterPlayer doesn't expose preCache directly, so we'll return false as default
     // This is a limitation of the current BetterPlayer API
     return false;
   }
 
-  @override
   double playerWidth() {
     return _playerWidth;
   }
 
-  @override
   int videoSourceDuration() {
     try {
       return betterPlayerController
@@ -4232,7 +4789,6 @@ class FastPixPlayerController implements PlayerObserver {
     }
   }
 
-  @override
   int videoSourceHeight() {
     final height =
         betterPlayerController?.videoPlayerController?.value.size?.height
@@ -4250,18 +4806,15 @@ class FastPixPlayerController implements PlayerObserver {
     return "application/octet-stream"; // fallback
   }
 
-  @override
   String videoSourceMimeType() {
     final videoURL = dataSource?.url ?? '';
     return _inferMimeTypeFromUrl(videoURL);
   }
 
-  @override
   String videoSourceUrl() {
     return dataSource?.url ?? 'NA';
   }
 
-  @override
   int videoSourceWidth() {
     final width =
         betterPlayerController?.videoPlayerController?.value.size?.width
@@ -4271,7 +4824,6 @@ class FastPixPlayerController implements PlayerObserver {
     return _lastVideoSourceWidth;
   }
 
-  @override
   String videoThumbnailUrl() {
     return dataSource?.thumbnailUrl ?? 'NA';
   }

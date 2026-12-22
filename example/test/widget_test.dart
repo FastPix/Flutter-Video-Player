@@ -33,12 +33,21 @@ void main() {
     expect(find.text('Your catalog is empty'), findsNothing);
     expect(find.text('Rocket Launch'), findsWidgets);
     expect(find.text('Play'), findsOneWidget);
+
+    // The saved stream is preloaded, and each warm-up is guarded by a timeout
+    // timer. Stop preloading and run the clock past it, so no timer outlives
+    // the test.
+    FastPixPreloadManager.instance.clearAll();
+    await tester.pump(FastPixPreloadManager.warmTimeout);
   });
 
   testWidgets('the add sheet requires a playback ID', (tester) async {
     await tester.pumpWidget(const MyApp());
     await tester.pump();
 
+    // The button sits below the fold of the 800x600 test screen.
+    await tester.ensureVisible(find.text('Add a stream'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Add a stream'));
     await tester.pumpAndSettle();
 

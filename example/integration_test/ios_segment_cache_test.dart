@@ -19,7 +19,9 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   const channel = MethodChannel('fastpix_video_player/precache');
-  const String unprotected = '142c8d68-fce0-43e1-9322-7c282bd30966';
+  // Public, untokened playback IDs, given at run time:
+  //   --dart-define=FASTPIX_TEST_PLAYBACK_ID=<public-id>
+  const String unprotected = String.fromEnvironment('FASTPIX_TEST_PLAYBACK_ID', defaultValue: 'your-playback-id');
   const String url = 'https://stream.fastpix.com/$unprotected.m3u8';
 
   setUp(() async {

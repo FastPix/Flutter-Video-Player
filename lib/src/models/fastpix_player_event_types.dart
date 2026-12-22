@@ -57,6 +57,14 @@ class FastPixPlayerEventTypes {
   /// Fired when the active quality changes, automatic switches included.
   static const String qualityLevelChanged = 'qualityLevelChanged';
 
+  /// Fired when the codec of the video playing is known, once for each video
+  /// loaded, and again when it changes.
+  static const String codecChanged = 'codecChanged';
+
+  /// Fired when the codec set with `setPreferredCodec` cannot play the video
+  /// and the other codec plays instead: a warning, not an error.
+  static const String codecFallback = 'codecFallback';
+
   /// Fired when audio tracks become available, and again whenever the list
   /// changes.
   static const String audioTracksReady = 'audioTracksReady';
@@ -246,6 +254,8 @@ class FastPixPlayerEventTypes {
     scrubEnded,
     qualityLevelsReady,
     qualityLevelChanged,
+    codecChanged,
+    codecFallback,
     audioTracksReady,
     audioTrackChanged,
     subtitleTracksReady,
@@ -311,6 +321,8 @@ class FastPixPlayerEventTypes {
     scrubEnded,
     qualityLevelsReady,
     qualityLevelChanged,
+    codecChanged,
+    codecFallback,
     audioTracksReady,
     audioTrackChanged,
     subtitleTracksReady,

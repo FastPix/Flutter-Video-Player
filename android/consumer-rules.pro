@@ -2,11 +2,13 @@
 # Only the names listed here are kept; everything else is still shrunk and
 # obfuscated as usual.
 
-# --- Prerender first-frame detector ------------------------------------------
+# --- Widevine L1 patch and prerender first-frame detector -------------------
 #
-# FastPixFirstFrameDetector reads these private better_player_plus fields by
-# name (reflection). When an app minifies, R8 would otherwise rename them, the
-# lookups would fail, and prerender detection would turn off without an error.
+# FastPixEngineAccess reads these private better_player_plus fields by name
+# (reflection). When an app minifies, R8 would otherwise rename them, the
+# lookups would fail, and L1 and prerender detection would turn off without an
+# error. FastPixEngineAccessTest checks that every field FastPixEngineAccess
+# reads is listed here.
 
 -keep class uz.shs.better_player_plus.BetterPlayerPlugin {
     private android.util.LongSparseArray videoPlayers;
@@ -14,6 +16,8 @@
 
 -keep class uz.shs.better_player_plus.BetterPlayer {
     private androidx.media3.exoplayer.ExoPlayer exoPlayer;
+    private androidx.media3.exoplayer.drm.DrmSessionManager drmSessionManager;
+    private android.view.Surface surface;
 }
 
 # --- Workaround: Room database constructor ----------------------------------

@@ -16,22 +16,23 @@ import 'package:integration_test/integration_test.dart';
 ///
 /// ```
 /// cd example
-/// flutter test integration_test/ios_preload_device_test.dart -d <simulator-id>
+/// flutter test integration_test/ios_preload_device_test.dart -d <simulator-id> \
+///   --dart-define=FASTPIX_TEST_PLAYBACK_ID=<public-id>
 /// ```
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   const channel = MethodChannel('fastpix_video_player/precache');
 
-  const String assetA = '142c8d68-fce0-43e1-9322-7c282bd30966';
+  const String assetA = String.fromEnvironment('FASTPIX_TEST_PLAYBACK_ID', defaultValue: 'your-playback-id');
 
   FastPixPlayerDataSource sourceFor(String id) =>
       FastPixPlayerDataSource(playbackId: id, format: FastPixStreamingFormat.hls);
 
   FastPixPlayerConfiguration configuration() => FastPixPlayerConfiguration(
-    'ios-test-workspace',
-    'ios-test-viewer',
-    'metrix.ws.fastpix.io',
+    'your-workspace-id',
+    'your-viewer-uuid',
+    'your-beacon-url',
     controlsConfiguration:
         const FastPixPlayerControlsConfiguration(autoPlay: false),
   );

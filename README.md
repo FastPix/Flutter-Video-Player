@@ -62,6 +62,7 @@ New to the SDK? Work through these in order:
 - **DRM playback**
     - Protected media plays through the FastPix license server using `drmConfiguration`, with Widevine on Android and FairPlay on iOS.
     - License and certificate URLs are derived from the playback ID, so only the DRM token has to be supplied.
+    - Widevine plays at L1 on Android devices that support it, and at L3 elsewhere, with no code change - see [Widevine security level](#widevine-security-level-android).
     - DRM failures are normalized into stable error codes with actionable messages, so callers can refresh a token, retry, or fall back without parsing platform error strings.
     - Screenshots and screen recording are blocked during DRM playback on Android by default - see [Screen capture protection](#screen-capture-protection).
 
@@ -83,7 +84,7 @@ New to the SDK? Work through these in order:
     - Cast failures are normalized into stable error codes the same way DRM failures are, including the Android 13+ nearby devices permission that otherwise makes discovery silently find nothing.
 
 - **Preloading and precaching**
-    - `FastPixPreloadManager` warms upcoming sources so the next tap skips the manifest fetch, the DRM license acquisition and decoder setup - either the network path alone, or a whole player that playback then adopts.
+    - `FastPixPreloadManager` warms upcoming sources so the next tap skips the manifest fetch, the DRM license acquisition and decoder setup - either the network path alone, or a whole player that playback then adopts. On Widevine L1 devices a preloaded DRM video starts its decoder when it is played.
     - `FastPixPrecacheManager` writes bytes to disk ahead of playback, so a later session starts a round trip closer to the first frame.
     - Both are best effort and never a precondition: any failure falls through to ordinary playback, and neither reports on the playback error channel - see [Preloading and Precaching](#preloading-and-precaching).
 
@@ -111,6 +112,7 @@ New to the SDK? Work through these in order:
 - **Advanced stream control**
     - The player supports `onDemand` and `live` stream capabilities by utilizing specified `streamType`, enabling a versatile playback experience based on content type.
     - Manage video quality with `minResolution`, `maxResolution`, `resolution` and `renditionOrder` options, allowing either automated or controlled playback quality adjustments.
+    - Choose the video codec with `setPreferredCodec`: H.264, H.265, or automatic. A codec the video or device can't play falls back to the other one with a `codecFallback` warning - see [Building a custom UI](#building-a-custom-ui).
 
 ## Before you start
 
@@ -124,12 +126,17 @@ You need a FastPix account and a playback ID before the player has anything to p
 
 For private or DRM-protected media you also generate a token - see [Private Media](#private-media) and [DRM Protected Media](#drm-protected-media).
 
+## Requirements
+
+- **Flutter** 3.38.1 or later, with **Dart** 3.10 or later
+- **Android** 5.0 (API 21) or later. Widevine L1 needs Android 6.0 or later; older devices play DRM at L3
+- **iOS** 12.0 or later
 
 ## Installation
 To get started with the SDK, first install the FastPix Player SDK. Run `flutter pub add fastpix_video_player`, or add the dependency to your `pubspec.yaml`:
 ```yaml
 dependencies:
-  fastpix_video_player: 1.2.1
+  fastpix_video_player: 1.2.2
 ```
 
 ### Basic Usage Example
@@ -182,10 +189,11 @@ class _FastPixPlayerDemoState extends State<FastPixPlayerDemo> {
     );
 
     // workspaceId, viewerId and beaconUrl are positional and required: they
-    // identify the stream to FastPix analytics.
+    // identify the stream to FastPix analytics. viewerId must be a UUID that
+    // stays the same for the same viewer.
     final configuration = FastPixPlayerConfiguration(
       'your-workspace-id',
-      'your-viewer-id',
+      'your-viewer-uuid',
       'your-beacon-url',
       controlsConfiguration: const FastPixPlayerControlsConfiguration(
         autoPlay: true,
@@ -367,7 +375,7 @@ final dataSource = FastPixPlayerDataSource.hls(
 
 final configuration = FastPixPlayerConfiguration(
   'your-workspace-id',
-  'your-viewer-id',
+  'your-viewer-uuid',
   'your-beacon-url',
   controlsConfiguration: const FastPixPlayerControlsConfiguration(
     autoPlay: true,
@@ -387,7 +395,7 @@ final dataSource = FastPixPlayerDataSource.hls(
 
 final configuration = FastPixPlayerConfiguration(
   'your-workspace-id',
-  'your-viewer-id',
+  'your-viewer-uuid',
   'your-beacon-url',
   controlsConfiguration: const FastPixPlayerControlsConfiguration(
     autoPlay: true,
@@ -421,6 +429,30 @@ FastPixPlayerDrmConfiguration(
   drmType: FastPixDrmType.widevine, // widevine (Android) | fairplay (iOS)
   headers: {'X-Custom-Header': 'value'},
 );
+```
+
+#### Widevine security level (Android)
+
+Widevine plays at the highest security level the device supports. No code change is needed.
+
+| Device | Security level | What changes from 1.2.1 |
+| --- | --- | --- |
+| Android 6.0 or later with Widevine L1 (most current phones) | **L1**: hardware-backed decryption and decoding | Licences that require L1, such as HD or premium policies, now play |
+| Widevine L3 devices, emulators, Android 5.x | L3 | Nothing |
+| iOS | FairPlay | Nothing |
+
+What to expect at L1:
+
+- **Video is drawn on a native Android view** inside the player, because a hardware-decoded picture cannot go through a Flutter texture. This happens inside `FastPixPlayer` and `FastPixVideoSurface`, inline and in fullscreen, and needs nothing from you.
+- **Protected video is black in screenshots and screen recordings**, even with `secureScreen: false`. The hardware enforces this; `secureScreen` still decides whether the rest of your app can be captured.
+- **DRM videos are still preloaded, without the decoder.** With `FastPixPreloadStrategy.player`, the preloaded player fetches the licence, playlists and segments, but does not start the hardware decoder until the video is played, so it never competes with the video on screen. A DRM video is preloaded only after it has stayed in the preload window for a moment (currently 0.8 s), so videos the viewer scrolls straight past do not request a licence.
+- **A video whose licence requires L1 does not play on L3 devices.** On an L3 device the player uses L3, which most videos allow. If a video's licence requires L1, as some HD or premium content does, playback stops with a DRM `error` event, and `controller.lastDrmError` holds the details. The level comes from the device's hardware, so the app cannot raise it.
+
+To check which level a device used, filter logcat by the `FastPixWidevine` tag:
+
+```
+FastPixWidevine: Widevine securityLevel=L1 secureDecoders=3 patchSupported=true l1Active=true
+FastPixWidevine: Widevine session securityLevel=L1 hdcpLevel=Disconnected maxHdcpLevel=HDCP-2.3
 ```
 
 Caching is unaffected by DRM on Android. media3 keeps `DrmSessionManager` and `CacheDataSource` orthogonal, so cached segments stay encrypted on disk and the license is fetched fresh at playback to decrypt them - ordinary behaviour for a streaming player. Only *offline* playback needs a persistent license, which is a separate feature.
@@ -1235,6 +1267,8 @@ controller.cancelScrub();                         // drag abandoned: no seek
 controller.getQualityLevels();
 await controller.setQualityLevel(level);
 await controller.setQualityAuto();
+controller.setPreferredCodec(FastPixVideoCodec.h265);  // null = automatic
+await controller.getCurrentCodec();                    // codec playing now
 controller.getAudioTracks();
 await controller.setAudioTrack(audioTrack);
 controller.getSubtitleTracks();
@@ -1267,11 +1301,75 @@ seconds, so a quality change shows within about 10 seconds, and while a quality
 is picked it sets it again every 2 seconds, as the native FastPix iOS player
 does. Android switches as soon as the player can.
 
+`setPreferredCodec` picks the video codec, for every video the player loads and
+at once for the current one. `getQualityLevels()` lists only the levels of the
+codec that plays, so each resolution is listed once:
+
+| Setting | Plays | Lists |
+|---|---|---|
+| `null` (automatic, the default) | H.265 when the device decodes it in hardware and the video has it, otherwise H.264 | That codec's levels |
+| `FastPixVideoCodec.h264` | H.264, even where H.265 would play | The levels of the codec that plays |
+| `FastPixVideoCodec.h265` | H.265 | The levels of the codec that plays |
+
+Each video is encoded in H.264, H.265, or both. The codec you set plays only when
+the video is encoded in it and the device can decode it. If not, the player
+switches to the other codec and emits a `codecFallback` warning. This is not an
+error: playback goes on.
+
+| Case | Result |
+|---|---|
+| The video has the codec and the device decodes it | It plays |
+| The video lacks the codec, or the device can't decode it | The other codec plays, and `codecFallback` is emitted once for the video |
+| Nothing in the video can play | An `error` event |
+
+```dart
+controller.addEventListener(FastPixPlayerEventTypes.codecFallback, (event) {
+  final fallback = event as FastPixCodecFallbackEvent;
+  // fallback.requestedCodec: h265, fallback.codec: h264
+  showMessage(fallback.message);  // "H.265 isn't available for this video, so it's playing in Auto (H.264)."
+});
+```
+
+`FastPixCodecFallbackEvent.reason` is a `FastPixCodecErrorCode`:
+
+| `FastPixCodecErrorCode` | `code` | Cause |
+|---|---|---|
+| `decoderUnavailable` | `FP_CODEC_DECODER_UNAVAILABLE` | The device has no decoder for the codec |
+| `codecUnavailable` | `FP_CODEC_UNAVAILABLE` | The video has no renditions in the codec: it was encoded in the other one only |
+
+When nothing in the video can play (it has only a codec the device can't
+decode), the player fails to decode it, and the `error` listener receives a
+`FastPixPlayerErrorEvent` (also `controller.lastError`) with `code`
+`FP_CODEC_DECODER_UNAVAILABLE`, the message "This device can't play H.265
+video", and the player's own error in `event.data['underlyingError']`.
+
+`getCurrentCodec()` returns the codec playing now as the platform reports it:
+the format being decoded on Android, the playing item's format or streamed
+rendition on iOS. It is `null` before the video is ready and after a codec
+error. Listen for `codecChanged` to follow it: it fires during playback once the
+codec is known, for each video, and again when it changes.
+
+```dart
+controller.addEventListener(FastPixPlayerEventTypes.codecChanged, (event) {
+  final codec = (event as FastPixCodecChangedEvent).codec;  // h264 or h265
+});
+```
+
+With a codec set, the SDK reads each video's master playlist before loading it
+to decide which codec plays. On iOS, where AVPlayer has no codec preference, a
+video in both codecs is opened from a copy of its master playlist with only the
+renditions of the codec that plays; setting the codec during playback
+therefore reloads the video at its position, with a short pause, and such a
+video is not started from a preloaded or prerendered player, which was built
+from the full playlist. The built-in controls' quality menu still lists every
+level.
+
 Track lists arrive with the manifest, not at initialization. Listen for
 `qualityLevelsReady`, `audioTracksReady` and `subtitleTracksReady` to populate
 menus when there is something to put in them. `audioTracksReady` and
 `subtitleTracksReady` can fire more than once per source, whenever the list
-changes, so rebuild menus on each event. Listen for `qualityLevelChanged`,
+changes, so rebuild menus on each event. `qualityLevelsReady` fires again when
+`setPreferredCodec` changes the list. Listen for `qualityLevelChanged`,
 `audioTrackChanged`, `subtitleChanged`, `playbackRateChanged`, `scrubStarted`
 and `scrubEnded` to follow the state, and for `subtitleCueChange`
 (`FastPixSubtitleCueChangeEvent`, with the subtitle `text` on screen) to draw
@@ -1370,7 +1468,7 @@ first or as a fallback. An interval outside 1 to 10 uses 10.
 ```dart
 final configuration = FastPixPlayerConfiguration(
   'your-workspace-id',
-  'your-viewer-id',
+  'your-viewer-uuid',
   'your-beacon-url',
   spritesheetConfiguration: const FastPixPlayerSpritesheetConfiguration(
     enableAdvancedSpritesheet: true,
@@ -1408,8 +1506,8 @@ a playlist that mixes environments works per item:
 
 ```dart
 FastPixPlayerDataSource.hls(
-  playbackId: 'staging-playback-id',
-  customDomain: 'stream.fastpix.co', // spritesheets: images.fastpix.co
+  playbackId: 'your-playback-id',
+  customDomain: 'stream.yourdomain.com', // spritesheets: images.yourdomain.com
 );
 ```
 
@@ -1450,12 +1548,12 @@ spritesheet requests; without one they fail with `unauthorized`.
 final dataSource = FastPixPlayerDataSource.hls(
   playbackId: 'your-playback-id',
   streamType: StreamType.onDemand, // The default; use StreamType.live for live streams
-  customDomain: 'your custom domain goes here' // Ex: stream.fastpix.co
+  customDomain: 'your custom domain goes here' // Ex: stream.yourdomain.com
 );
 
 final configuration = FastPixPlayerConfiguration(
   'your-workspace-id',
-  'your-viewer-id',
+  'your-viewer-uuid',
   'your-beacon-url',
   controlsConfiguration: const FastPixPlayerControlsConfiguration(
     autoPlay: true,
@@ -1471,12 +1569,12 @@ final dataSource = FastPixPlayerDataSource.hls(
   playbackId: 'your-playback-id',
   streamType: StreamType.onDemand, // The default; use StreamType.live for live streams
   token: 'jwt-token', // Token is required for private media
-  customDomain: 'your custom domain goes here' // Ex: stream.fastpix.co
+  customDomain: 'your custom domain goes here' // Ex: stream.yourdomain.com
 );
 
 final configuration = FastPixPlayerConfiguration(
   'your-workspace-id',
-  'your-viewer-id',
+  'your-viewer-uuid',
   'your-beacon-url',
   controlsConfiguration: const FastPixPlayerControlsConfiguration(
     autoPlay: true,
@@ -1509,9 +1607,12 @@ The main controller class that manages the player state and configuration:
 - `spritesheetStream`: Emits when metadata loads, again when the image is ready, and `null` on a source change
 - `spritesheetStatus`: `idle`, `loading`, `ready` or `failed` - see [Seek preview](#seek-preview-spritesheets)
 - `spritesheetTileAt(position)`: The `FastPixSpritesheetTile` covering a position, or `null`
+- `setSpritesheetConfiguration(configuration)`: Change the seek preview settings during playback. They apply to the current source and all later ones, playlist items included, until `initialize` or `setPlaylist` sets a new configuration. The change shows on the next scrub, and the video does not reload
 
 #### Tracks and quality
 - `getQualityLevels()`, `getCurrentQualityLevel()`, `setQualityLevel(level)`, `setQualityAuto()`, `isQualityAuto`
+- `setPreferredCodec(codec)`: Play `FastPixVideoCodec.h264` or `.h265`, falling back to the other with a `codecFallback` warning when it can't play, or with `null` the best codec the device decodes
+- `getCurrentCodec()`: The codec playing now, or `null`
 - `getAudioTracks()`, `getCurrentAudioTrack()`, `setAudioTrack(track)`
 - `getSubtitleTracks()`, `getCurrentSubtitleTrack()`, `setSubtitleTrack(track)`, `setSubtitleTrackById(id)`, `disableSubtitles()`
 - `setPreferredAudioTrack(language)`, `setPreferredSubtitleTrack(language)`, `setSubtitlesOffByDefault(off)` - see [Audio and subtitle languages](#audio-and-subtitle-languages)
@@ -1545,6 +1646,20 @@ The main controller class that manages the player state and configuration:
 
 #### Events
 - `addEventListener(type, listener)`, `addGlobalListener(listener)`, `removeEventListener(type, listener)`, `removeGlobalListener(listener)`, `removeAllEventListeners(type)`, `removeAllListeners()`
+
+Core playback events, as `FastPixPlayerEventTypes` constants. Feature events, such as cast, codec, preload and skip, are listed in their own sections.
+
+- `ready`: A source is loaded and can play
+- `play`, `pause`: Playback was started or paused. A seek sends `pause` before `seeking`, and the end of a video sends `pause` before `finished`
+- `playing`: Frames are advancing after `play`
+- `buffering`, `buffered`: Playback stalled for data, and resumed
+- `seeking`, `seeked`: A seek started, and completed
+- `finished`: The video reached its end
+- `error`: Playback failed. A `FastPixPlayerErrorEvent` with `message` and `code`
+- `qualityChanged`: The rendition changed. A `FastPixPlayerQualityChangedEvent` with `qualityAttributes`
+- `volumeChanged`: `setVolume` was called. A `FastPixPlayerVolumeChangedEvent` with `volume`
+- `fullscreenChanged`: Fullscreen was entered or exited. A `FastPixPlayerFullscreenChangedEvent` with `isFullscreen`
+- `positionChanged`, `durationChanged`: Sent only when the app calls `emitPositionChangedEvent()` or `emitDurationChangedEvent()`
 
 #### DRM
 - `lastDrmError`: Most recent `FastPixDrmException`, or `null` when DRM playback has not failed
@@ -1599,7 +1714,7 @@ The main data source class that handles streaming configuration:
 Main configuration class for player behaviour. The first three parameters are
 positional and required - they identify the stream to FastPix analytics.
 
-- `workSpaceId`, `viewerId`, `beaconUrl` (positional, required)
+- `workSpaceId`, `viewerId`, `beaconUrl` (positional, required). `viewerId` must be a valid UUID, and stay the same for the same viewer: views with any other value are rejected
 - `controlsConfiguration`: A `FastPixPlayerControlsConfiguration`
 - `qualityConfiguration`: A `FastPixPlayerQualityConfiguration`
 - `spritesheetConfiguration`: A `FastPixPlayerSpritesheetConfiguration` - `enableSpritesheet` (default `true`), `enableAdvancedSpritesheet` (default `false`), `advancedSpritesheetInterval` (1 to 10, default `10`)
@@ -1790,6 +1905,21 @@ Emitted for every cast failure:
 - `isContentUnsupported`: This content can never play on a receiver - do not offer a retry
 - `isRetryable`: The same action may succeed if simply tried again
 
+### FastPixCodecFallbackEvent
+
+Emitted once for a video when the codec set with `setPreferredCodec` cannot play it and the other codec plays instead:
+
+- `requestedCodec`: The `FastPixVideoCodec` that was set
+- `codec`: The `FastPixVideoCodec` playing instead
+- `reason`: Why, as a `FastPixCodecErrorCode`
+- `message`: Human readable, for example "H.265 isn't available for this video, so it's playing in Auto (H.264)."
+
+### FastPixCodecChangedEvent
+
+Emitted once a video's codec is known, and again when it changes:
+
+- `codec`: The `FastPixVideoCodec` playing now
+
 ### Widgets
 
 #### FastPixPlayer
@@ -1868,6 +1998,15 @@ Extension getters for gating cast UI: `canCast`, `isCasting`, `hasSession`.
 - `fmp4`: fMP4 / CMAF segments
 - `mpegTs`: Classic MPEG-TS segments
 
+#### FastPixVideoCodec
+- `h264`: H.264 (AVC)
+- `h265`: H.265 (HEVC)
+
+#### FastPixCodecErrorCode
+The reason the codec set with `setPreferredCodec` could not play. It is the `reason` of a `codecFallback` warning, or the `code` of an `error` event when nothing in the video can play.
+- `decoderUnavailable` (`FP_CODEC_DECODER_UNAVAILABLE`): The device cannot decode the codec
+- `codecUnavailable` (`FP_CODEC_UNAVAILABLE`): The video has no renditions in the codec
+
 ## Which FastPix SDK for Flutter
 
 This repository is the playback SDK. For the other parts of a FastPix Flutter app, use the matching SDK:
@@ -1925,6 +2064,7 @@ The controller-based API ensures predictable behavior by centralizing all data s
 
 - **Streaming-Only**: Optimized for HLS streaming
 - **Quality Control**: Advanced resolution and quality management
+- **Video Codec**: H.264, H.265 or automatic, falling back to the codec that plays
 - **Live Streaming**: Optimized for live content
 - **Caching**: Intelligent video caching
 - **Custom Domains**: Support for custom streaming domains

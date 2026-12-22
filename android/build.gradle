@@ -40,7 +40,7 @@ android {
     defaultConfig {
         minSdk 21
         // R8 rules applied in every host app that minifies: keeps the
-        // better_player_plus fields FastPixFirstFrameDetector reflects, and works
+        // better_player_plus fields FastPixEngineAccess reflects, and works
         // around Room 2.6.1's missing constructor rule (see the file).
         consumerProguardFiles 'consumer-rules.pro'
     }
@@ -75,8 +75,13 @@ dependencies {
     // together.
     compileOnly 'androidx.media3:media3-datasource:1.10.1'
     compileOnly 'androidx.media3:media3-common:1.10.1'
-    // Player.Listener and ExoPlayer, for the prerender first-frame detector.
+    // Player.Listener and ExoPlayer, for the prerender first-frame detector;
+    // DefaultDrmSessionManager, HttpMediaDrmCallback and FrameworkMediaDrm, for
+    // the Widevine L1 session patch.
     compileOnly 'androidx.media3:media3-exoplayer:1.10.1'
+    // AspectRatioFrameLayout, which fits the Widevine L1 SurfaceView to the
+    // video natively. The engine already ships media3-ui to every host app.
+    compileOnly 'androidx.media3:media3-ui:1.10.1'
 
     // better_player_plus 1.2.1 asks for media3 1.10.0, which crashes the app
     // when a playlist or segment fails to load while only some of a stream's
@@ -91,7 +96,9 @@ dependencies {
         }
     }
 
-    // Guards the private engine fields the first-frame detector reflects.
+    // Guards the private engine fields FastPixEngineAccess reflects.
     testImplementation project(':better_player_plus')
     testImplementation 'junit:junit:4.13.2'
+    // DrmSession and DrmSessionManager, for the gated Widevine session tests.
+    testImplementation 'androidx.media3:media3-exoplayer:1.10.1'
 }

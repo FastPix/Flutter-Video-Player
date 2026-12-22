@@ -21,7 +21,9 @@ import 'package:integration_test/integration_test.dart';
 ///
 /// ```
 /// cd example
-/// flutter test integration_test/preload_device_test.dart -d <device-id>
+/// flutter test integration_test/preload_device_test.dart -d <device-id> \
+///   --dart-define=FASTPIX_TEST_PLAYBACK_ID=<public-id> \
+///   --dart-define=FASTPIX_TEST_LONG_PLAYBACK_ID=<public-id>
 /// ```
 ///
 /// Debug-mode timings do not transfer to production — treat the numbers here
@@ -32,8 +34,8 @@ void main() {
 
   // Public, un-tokenised FastPix assets. Two of them, because adoption can
   // only be shown to be per-source by warming one and asking for the other.
-  const String assetA = '142c8d68-fce0-43e1-9322-7c282bd30966';
-  const String assetB = '6d75bc7a-6ef7-4b20-ad0e-b11f11bab3e6';
+  const String assetA = String.fromEnvironment('FASTPIX_TEST_PLAYBACK_ID', defaultValue: 'your-playback-id');
+  const String assetB = String.fromEnvironment('FASTPIX_TEST_LONG_PLAYBACK_ID', defaultValue: 'your-long-playback-id');
 
   FastPixPlayerDataSource sourceFor(String playbackId) =>
       FastPixPlayerDataSource(
@@ -42,9 +44,9 @@ void main() {
       );
 
   FastPixPlayerConfiguration configuration() => FastPixPlayerConfiguration(
-    'device-test-workspace',
-    'device-test-viewer',
-    'metrix.ws.fastpix.io',
+    'your-workspace-id',
+    'your-viewer-uuid',
+    'your-beacon-url',
     controlsConfiguration: const FastPixPlayerControlsConfiguration(
       // Off, so a warmed player that is adopted does not start playing audio
       // in the middle of a test run.

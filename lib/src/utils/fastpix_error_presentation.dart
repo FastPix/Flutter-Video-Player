@@ -1,5 +1,6 @@
 import '../models/fastpix_player_drm_error.dart';
 import '../models/fastpix_player_event.dart';
+import 'fastpix_codec_error.dart';
 import 'fastpix_playback_diagnostics.dart';
 
 /// Opaque platform text that tells a viewer nothing and must not be shown as
@@ -47,8 +48,11 @@ String? fastPixErrorDetail(
 }) {
   if (diagnosis != null) return diagnosis.summary;
   if (diagnosing) return 'Working out why…';
-  final raw = error is FastPixPlayerDrmErrorEvent
-      ? error.underlyingError
-      : error.message;
+  final raw = switch (error) {
+    FastPixPlayerDrmErrorEvent() => error.underlyingError,
+    _ when fastPixIsCodecError(error) =>
+      error.data?[fastPixUnderlyingErrorKey] as String?,
+    _ => error.message,
+  };
   return raw != null && raw != fastPixErrorHeadline(error) ? raw : null;
 }

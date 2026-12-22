@@ -262,19 +262,19 @@ void main() {
     test('a leftover spritesheetDomain key is ignored, not rejected', () {
       final source = FastPixPlayerDataSource.fromJson(<String, dynamic>{
         'playbackId': 'abc',
-        'customDomain': 'stream.fastpix.co',
+        'customDomain': 'stream.example-staging.com',
         'spritesheetDomain': 'images.example.com',
       });
-      expect(source.imagesHost, 'https://images.fastpix.co');
+      expect(source.imagesHost, 'https://images.example-staging.com');
     });
 
     test('the images host follows customDomain', () {
       expect(
         FastPixPlayerDataSource.fromJson(<String, dynamic>{
           'playbackId': 'abc',
-          'customDomain': 'stream.fastpix.co',
+          'customDomain': 'stream.example-staging.com',
         }).imagesHost,
-        'https://images.fastpix.co',
+        'https://images.example-staging.com',
       );
       expect(
         FastPixPlayerDataSource.fromJson(<String, dynamic>{

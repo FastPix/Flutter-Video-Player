@@ -18,21 +18,26 @@ import 'package:integration_test/integration_test.dart';
 ///
 /// ```
 /// cd example
-/// flutter test integration_test/custom_ui_tracks_device_test.dart -d <device-id>
+/// flutter test integration_test/custom_ui_tracks_device_test.dart -d <device-id> \
+///   --dart-define=FASTPIX_TEST_PLAYBACK_ID=<public-id> \
+///   --dart-define=FASTPIX_TEST_LONG_PLAYBACK_ID=<public-id> \
+///   --dart-define=FASTPIX_TEST_PLAYBACK_ID_2=<public-id> \
+///   --dart-define=FASTPIX_TEST_PLAYBACK_ID_3=<public-id> \
+///   --dart-define=FASTPIX_TEST_PLAYBACK_ID_4=<public-id>
 /// ```
-// Public, un-tokenised FastPix assets (from the demo seed + preload tests).
+// Public, untokened playback IDs, given at run time. See the command above.
 const List<String> playbackIds = <String>[
-  '6d75bc7a-6ef7-4b20-ad0e-b11f11bab3e6',
-  '6dfe8ed6-c83e-4791-a3a8-29420e847011',
-  '142c8d68-fce0-43e1-9322-7c282bd30966',
-  'c47238ad-97d1-4469-a302-b29e01252d28',
-  '61b06e3f-e23c-471e-a5be-a3ab9c20d121',
+  String.fromEnvironment('FASTPIX_TEST_LONG_PLAYBACK_ID', defaultValue: 'your-long-playback-id'),
+  String.fromEnvironment('FASTPIX_TEST_PLAYBACK_ID_2', defaultValue: 'your-playback-id-2'),
+  String.fromEnvironment('FASTPIX_TEST_PLAYBACK_ID', defaultValue: 'your-playback-id'),
+  String.fromEnvironment('FASTPIX_TEST_PLAYBACK_ID_3', defaultValue: 'your-playback-id-3'),
+  String.fromEnvironment('FASTPIX_TEST_PLAYBACK_ID_4', defaultValue: 'your-playback-id-4'),
 ];
 
 FastPixPlayerConfiguration config() => FastPixPlayerConfiguration(
-      'device-test-workspace',
-      'device-test-viewer',
-      'metrix.ws.fastpix.io',
+      'your-workspace-id',
+      'your-viewer-uuid',
+      'your-beacon-url',
       controlsConfiguration: const FastPixPlayerControlsConfiguration(
         showControls: false,
         autoPlay: true,

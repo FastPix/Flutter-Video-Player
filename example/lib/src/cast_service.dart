@@ -13,12 +13,16 @@ class CastService extends ChangeNotifier with WidgetsBindingObserver {
 
   static final CastService instance = CastService._();
 
-  /// Google's public Default Media Receiver, which plays unprotected streams.
+  /// The Cast receiver, from `--dart-define=FASTPIX_CAST_RECEIVER_ID`.
   ///
-  /// Replace it with your own custom receiver ID to cast DRM streams: the
-  /// default receiver cannot perform a license request. Change the matching
-  /// `NSBonjourServices` entry in `ios/Runner/Info.plist` as well.
-  static const String receiverAppId = 'CC1AD845';
+  /// Defaults to Google's Default Media Receiver, which casts unprotected
+  /// streams. DRM needs a custom receiver: the default one cannot perform a
+  /// license request. A custom receiver page that forces fMP4 itself makes the
+  /// segment format hint below matter only on the default receiver.
+  static const String receiverAppId = String.fromEnvironment(
+    'FASTPIX_CAST_RECEIVER_ID',
+    defaultValue: 'CC1AD845',
+  );
 
   FastPixCastController? _controller;
 

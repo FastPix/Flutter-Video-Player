@@ -14,10 +14,12 @@ import 'models/fastpix_player_event.dart';
 import 'utils/fastpix_network_monitor.dart';
 import 'utils/fastpix_drm_log.dart';
 import 'utils/fastpix_fairplay_bridge.dart';
+import 'utils/fastpix_widevine_bridge.dart';
 import 'utils/fastpix_warm_log.dart';
 import 'models/fastpix_preload_event.dart';
 import 'utils/fastpix_better_player_configuration.dart';
 import 'utils/fastpix_manifest_warmer.dart';
+import 'utils/fastpix_prerender_channel.dart';
 
 /// Builds and prepares a detached player for [source].
 ///
@@ -34,6 +36,7 @@ class _PreloadEntry {
   _PreloadEntry(this.source, this.strategy, this.fingerprint);
 
   final FastPixPlayerDataSource source;
+
   final FastPixPreloadStrategy strategy;
 
   /// Configuration this entry was warmed for.
@@ -193,20 +196,7 @@ class FastPixPreloadManager {
     final isPlayerStrategy = strategy == FastPixPreloadStrategy.player;
     final effectiveWindow = _effectiveWindow(isPlayerStrategy, window);
 
-    var targets = upcoming.take(effectiveWindow).toList();
-    // A player lent to a prerender holds a decoder whether or not it is still
-    // in the window, so it takes one of the window's places.
-    if (isPlayerStrategy) {
-      final inWindow = targets.map((source) => source.playbackId).toSet();
-      final lentOutside = _entries.values
-          .where((e) => e.lent && !inWindow.contains(e.source.playbackId))
-          .length;
-      if (lentOutside > 0) {
-        targets = upcoming
-            .take((effectiveWindow - lentOutside).clamp(0, effectiveWindow))
-            .toList();
-      }
-    }
+    final targets = _windowTargets(upcoming, effectiveWindow, isPlayerStrategy);
     final wanted = targets.map((source) => source.playbackId).toSet();
 
     FastPixWarmLog.preload(
@@ -244,21 +234,17 @@ class FastPixPreloadManager {
         continue; // survivor
       }
 
-      if (isPlayerStrategy) {
-        final skipReason = _playerWarmSkipReason(
-          source,
-          casting: casting,
-          warmDrm: warmDrm,
-        );
-        if (skipReason != null) {
-          FastPixWarmLog.preload(skipReason, playbackId: source.playbackId);
-          continue;
-        }
-      }
+      final entryStrategy = _entryStrategyFor(
+        source,
+        strategy,
+        casting: casting,
+        warmDrm: warmDrm,
+      );
+      if (entryStrategy == null) continue;
 
       final entry = _PreloadEntry(
         source,
-        strategy,
+        entryStrategy,
         betterPlayerConfigurationFingerprint(
           configuration: configuration,
           dataSource: source,
@@ -267,6 +253,55 @@ class FastPixPreloadManager {
       _entries[source.playbackId] = entry;
       unawaited(_warm(entry, configuration));
     }
+  }
+
+  /// The sources [preload] warms: the first [effectiveWindow] of [upcoming].
+  ///
+  /// A player lent to a prerender holds a decoder whether or not it is still
+  /// in the window, so under the player strategy it takes one of the window's
+  /// places.
+  List<FastPixPlayerDataSource> _windowTargets(
+    List<FastPixPlayerDataSource> upcoming,
+    int effectiveWindow,
+    bool isPlayerStrategy,
+  ) {
+    final targets = upcoming.take(effectiveWindow).toList();
+    if (!isPlayerStrategy) return targets;
+    final inWindow = targets.map((source) => source.playbackId).toSet();
+    final lentOutside =
+        _entries.values
+            .where((e) => e.lent && !inWindow.contains(e.source.playbackId))
+            .length;
+    if (lentOutside == 0) return targets;
+    return upcoming
+        .take((effectiveWindow - lentOutside).clamp(0, effectiveWindow))
+        .toList();
+  }
+
+  /// The strategy a new entry for [source] is warmed with, or null when the
+  /// source is skipped (the reason is logged).
+  ///
+  /// Under the player strategy a source the player warm refuses is skipped. A
+  /// Widevine source on an L1 device stays a player warm: its player is gated
+  /// (see [FastPixWidevineBridge.gatesWarm]), so it holds no secure decoder
+  /// until it is adopted.
+  FastPixPreloadStrategy? _entryStrategyFor(
+    FastPixPlayerDataSource source,
+    FastPixPreloadStrategy strategy, {
+    required bool casting,
+    required bool warmDrm,
+  }) {
+    if (strategy != FastPixPreloadStrategy.player) return strategy;
+    final skipReason = _playerWarmSkipReason(
+      source,
+      casting: casting,
+      warmDrm: warmDrm,
+    );
+    if (skipReason != null) {
+      FastPixWarmLog.preload(skipReason, playbackId: source.playbackId);
+      return null;
+    }
+    return strategy;
   }
 
   /// How many of the requested sources are actually warmed.
@@ -329,6 +364,40 @@ class FastPixPreloadManager {
     return null;
   }
 
+  /// The [FastPixDrmLog.skipped] reason for a Widevine prerender refused at
+  /// L1. See [FastPixWidevineCapabilities.gatesWarmDrmPlayers].
+  static const String secureDecoderLimitReason = 'l1-secure-decoder-limit';
+
+  /// Whether [source]'s warm player would be gated because it plays at L1, as
+  /// far as the device is known yet. A gated player shows no frame before
+  /// adoption, so a prerender cannot use one.
+  bool _secureDecoderLimited(FastPixPlayerDataSource source) =>
+      FastPixWidevineBridge.applies(source) &&
+      (FastPixWidevineBridge.capabilitiesOrNull?.gatesWarmDrmPlayers ?? false);
+
+  void _logSecureDecoderLimit(FastPixPlayerDataSource source) {
+    FastPixDrmLog.skipped(
+      playbackId: source.playbackId,
+      reason: secureDecoderLimitReason,
+    );
+    FastPixWarmLog.preload(
+      'no prerender: Widevine L1 — a prerendered frame needs a secure decoder '
+      'alongside the video on screen',
+      playbackId: source.playbackId,
+    );
+  }
+
+  /// How long a gated Widevine warm waits before it starts, so a viewer
+  /// scrolling past does not cost a licence for every title they pass.
+  @visibleForTesting
+  Duration gatedWarmDwell = const Duration(milliseconds: 800);
+
+  /// How much a gated Widevine warm buffers before it counts as ready.
+  static const Duration gatedWarmBuffer = Duration(seconds: 2);
+
+  /// How often a gated Widevine warm's progress is read from the native side.
+  static const Duration _gatePollInterval = Duration(milliseconds: 150);
+
   Future<void> _warm(
     _PreloadEntry entry,
     FastPixPlayerConfiguration? configuration,
@@ -375,8 +444,8 @@ class FastPixPreloadManager {
       FastPixWarmLog.preload(
         'READY in ${DateTime.now().difference(entry.startedAt!).inMilliseconds}ms '
         '— ${entry.strategy == FastPixPreloadStrategy.player ? "a player is "
-            "warmed and adoptable" : "manifest warmed; playback still builds "
-            "its own player"}',
+                "warmed and adoptable" : "manifest warmed; playback still builds "
+                "its own player"}',
         playbackId: entry.source.playbackId,
       );
       _emit(
@@ -529,7 +598,8 @@ class FastPixPreloadManager {
       FastPixDrmLog.armed(
         playbackId: entry.source.playbackId,
         reason: FastPixDrmLog.reasonPreload,
-        host: Uri.tryParse(
+        host:
+            Uri.tryParse(
               entry.source.drmConfiguration?.resolvedBaseUrl ?? '',
             )?.host ??
             '',
@@ -551,6 +621,22 @@ class FastPixPreloadManager {
     try {
       // Best effort, and a no-op off iOS or on a source without FairPlay.
       await FastPixFairPlayBridge.configure(entry.source);
+      // Best effort, and a no-op off Android or on a source without Widevine.
+      await FastPixWidevineBridge.configure(entry.source);
+
+      // A gated warm acquires a licence for a video nobody has asked for yet,
+      // so it waits for the viewer to settle first.
+      if (FastPixWidevineBridge.gatesWarm(entry.source) &&
+          gatedWarmDwell > Duration.zero) {
+        await Future<void>.delayed(gatedWarmDwell);
+        if (entry.cancelled || entry.status != FastPixPreloadStatus.loading) {
+          FastPixWarmLog.preload(
+            'gated warm not started — the viewer moved on during the dwell',
+            playbackId: entry.source.playbackId,
+          );
+          return;
+        }
+      }
 
       final factory = warmedPlayerFactory ?? _createWarmedPlayer;
       controller = await factory(entry.source, warmConfiguration);
@@ -576,6 +662,9 @@ class FastPixPreloadManager {
     FastPixPlayerDataSource source,
     BetterPlayerConfiguration configuration,
   ) async {
+    if (FastPixWidevineBridge.gatesWarm(source)) {
+      return _createGatedWarmedPlayer(source, configuration);
+    }
     final controller = BetterPlayerController(configuration);
 
     final ready = Completer<void>();
@@ -617,6 +706,112 @@ class FastPixPreloadManager {
     } finally {
       controller.removeEventsListener(listener);
     }
+  }
+
+  /// A warm player for a Widevine source at L1 that holds back its decoder.
+  ///
+  /// Its URL carries [FastPixWidevineBridge.gatedWarmMarker], which the native
+  /// session patch strips and answers with a gated session: the player fetches
+  /// the playlists and the licence and buffers, but creates no secure decoder
+  /// until [FastPixWidevineBridge.openGate] at adoption.
+  ///
+  /// So it never reaches `initialized` while parked — that needs a decoded
+  /// frame — and readiness is read from the native side instead: licence in,
+  /// and [gatedWarmBuffer] buffered. A player that turns out not to be gated
+  /// would hold a secure decoder, so it is released rather than kept.
+  Future<BetterPlayerController> _createGatedWarmedPlayer(
+    FastPixPlayerDataSource source,
+    BetterPlayerConfiguration configuration,
+  ) async {
+    final controller = BetterPlayerController(configuration);
+    final failed = Completer<Object>();
+    void listener(BetterPlayerEvent event) {
+      if (failed.isCompleted) return;
+      if (event.betterPlayerEventType == BetterPlayerEventType.exception) {
+        failed.complete(event.parameters?['exception'] ?? 'preload failed');
+      }
+    }
+
+    controller.addEventsListener(listener);
+    final dataSource = source.toBetterPlayerDataSource();
+    // `timeout` stops the waiting, not the polling loop; this stops the loop.
+    var abandoned = false;
+    try {
+      // Not awaited: it completes on `initialized`, which a gated player
+      // reaches only after adoption. A failure arrives on [failed] as well.
+      unawaited(
+        controller
+            .setupDataSource(
+              dataSource.copyWith(
+                url: '${dataSource.url}${FastPixWidevineBridge.gatedWarmMarker}',
+              ),
+            )
+            .catchError((Object error) {
+              if (!failed.isCompleted) failed.complete(error);
+            }),
+      );
+      await _pollGatedWarm(
+        controller,
+        source,
+        failed,
+        isAbandoned: () => abandoned,
+      ).timeout(warmTimeout);
+      return controller;
+    } catch (_) {
+      controller.dispose(forceDispose: true);
+      rethrow;
+    } finally {
+      abandoned = true;
+      controller.removeEventsListener(listener);
+    }
+  }
+
+  /// Poll the native side until [controller]'s gated warm is ready — licence
+  /// in and [gatedWarmBuffer] buffered — and mark it gated.
+  ///
+  /// Throws the first failure on [failed], or when the warm can never be
+  /// ready. Returns early once [isAbandoned]: the caller's timeout stops the
+  /// waiting, not the loop.
+  Future<void> _pollGatedWarm(
+    BetterPlayerController controller,
+    FastPixPlayerDataSource source,
+    Completer<Object> failed, {
+    required bool Function() isAbandoned,
+  }) async {
+    int? textureId;
+    while (!isAbandoned()) {
+      await Future<void>.delayed(_gatePollInterval);
+      if (isAbandoned()) return;
+      if (failed.isCompleted) throw await failed.future;
+      textureId ??= fastPixEngineTextureId(controller);
+      if (textureId == null) continue;
+      final status = await FastPixWidevineBridge.gateStatus(textureId);
+      if (_gatedWarmReady(status)) {
+        FastPixWarmLog.preload(
+          'gated warm ready — licence in, ${status.bufferedMs}ms buffered, '
+          'no decoder until adoption',
+          playbackId: source.playbackId,
+        );
+        FastPixWidevineBridge.markGated(controller, textureId);
+        return;
+      }
+    }
+  }
+
+  /// Whether [status] shows a gated warm ready for adoption.
+  ///
+  /// Throws when it never will be: a player the native side did not gate
+  /// would hold a secure decoder, and a failed one cannot play.
+  bool _gatedWarmReady(FastPixWidevineGateStatus status) {
+    if (!status.gated) {
+      throw StateError(
+        'the native side did not gate this warm player; released so it '
+        'cannot hold a secure decoder',
+      );
+    }
+    final error = status.error;
+    if (error != null) throw StateError(error);
+    return status.isReady(gatedWarmBuffer);
   }
 
   /// Hand over the warmed player for [playbackId], removing it from the window.
@@ -701,8 +896,12 @@ class FastPixPreloadManager {
     // The line to grep for. Its presence is the difference between preloading
     // working and preloading merely running.
     FastPixWarmLog.preload(
-      'ADOPTED — playback is starting from the warmed player, skipping the '
-      'manifest fetch, DRM licence and decoder setup',
+      FastPixWidevineBridge.isGated(controller)
+          ? 'ADOPTED (gated) — playback is starting from the warmed player, '
+                'skipping the manifest fetch and DRM licence; the secure '
+                'decoder starts now'
+          : 'ADOPTED — playback is starting from the warmed player, skipping '
+                'the manifest fetch, DRM licence and decoder setup',
       playbackId: playbackId,
     );
     _emit(
@@ -775,6 +974,9 @@ class FastPixPreloadManager {
     }
     final controller = entry.controller;
     if (controller == null) return null;
+    // A gated player shows no frame before adoption, so a prerender would
+    // wait on it forever.
+    if (FastPixWidevineBridge.isGated(controller)) return null;
     entry.lent = true;
     FastPixWarmLog.preload('LENT to a prerender', playbackId: playbackId);
     return controller;
@@ -833,9 +1035,10 @@ class FastPixPreloadManager {
     FastPixPlayerConfiguration? configuration,
   }) {
     if (_entries.containsKey(source.playbackId)) return true;
-    final players = _entries.values
-        .where((e) => e.strategy == FastPixPreloadStrategy.player)
-        .length;
+    final players =
+        _entries.values
+            .where((e) => e.strategy == FastPixPreloadStrategy.player)
+            .length;
     if (players >= maxPlayerWindow) return false;
     final skipReason = _playerWarmSkipReason(
       source,
@@ -844,6 +1047,11 @@ class FastPixPreloadManager {
     );
     if (skipReason != null) {
       FastPixWarmLog.preload(skipReason, playbackId: source.playbackId);
+      return false;
+    }
+    // A prerender needs a player; a network warm would never give it one.
+    if (_secureDecoderLimited(source)) {
+      _logSecureDecoderLimit(source);
       return false;
     }
     unawaited(FastPixNetworkMonitor.instance.start());

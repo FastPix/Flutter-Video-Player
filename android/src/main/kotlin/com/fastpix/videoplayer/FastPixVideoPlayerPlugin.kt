@@ -71,10 +71,14 @@ class FastPixVideoPlayerPlugin :
      *  native owner that could select a hidden player. */
     private val prerenderRoles = mutableMapOf<Long, String>()
     private var firstFrameDetector: FastPixFirstFrameDetector? = null
+    private var drmGates: FastPixDrmGates? = null
 
     /** Device media volume changes for `FastPixVolumeDidChangeEvent`. */
     private var volumeChannel: EventChannel? = null
     private var volumeObserver: FastPixVolumeObserver? = null
+    // Lifts the engine's forced Widevine L3 on L1 devices. Installed only when
+    // Dart asks (ensureWidevinePatch), never at attach.
+    private var widevinePatch: FastPixWidevinePatch? = null
 
     private var activityBinding: ActivityPluginBinding? = null
     private var context: Context? = null
@@ -270,6 +274,19 @@ class FastPixVideoPlayerPlugin :
         firstFrameDetector = FastPixFirstFrameDetector({ flutterEngine }) { method, textureId ->
             prerender.invokeMethod(method, mapOf("textureId" to textureId))
         }
+        // The SurfaceView that shows Widevine L1 video. Registered always — it
+        // is inert until Dart builds one, which it does only for an L1 source.
+        val drmSurfaces = FastPixDrmSurfaceViewFactory { flutterEngine }
+        binding.platformViewRegistry.registerViewFactory(
+            FastPixDrmSurfaceViewFactory.VIEW_TYPE,
+            drmSurfaces,
+        )
+        // Gated Widevine warm players: licence and buffer ahead, secure decoder
+        // only at adoption. Inert unless the L1 patch builds a gated session.
+        val gates = FastPixDrmGates({ flutterEngine }, drmSurfaces)
+        drmSurfaces.onSurfaceBound = gates::onSurfaceBound
+        drmGates = gates
+        widevinePatch = FastPixWidevinePatch(binding.binaryMessenger, { flutterEngine }, drmSurfaces, gates)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -286,6 +303,9 @@ class FastPixVideoPlayerPlugin :
         prerenderRoles.clear()
         firstFrameDetector?.stopAll()
         firstFrameDetector = null
+        widevinePatch?.uninstall()
+        widevinePatch = null
+        drmGates = null
         context = null
     }
 
@@ -408,9 +428,52 @@ class FastPixVideoPlayerPlugin :
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             METHOD_WARM_MANIFEST -> warmManifest(call, result)
+            // Measured once, off the main thread; see FastPixWidevineSupport.
+            METHOD_WIDEVINE_CAPABILITIES ->
+                FastPixWidevineSupport.capabilitiesAsync { result.success(it.toMap()) }
+            // Idempotent; Dart sends it before each Widevine source on an L1 device.
+            METHOD_ENSURE_WIDEVINE_PATCH -> result.success(widevinePatch?.install() == true)
+            // Gated Widevine warm players; see FastPixDrmGates.
+            METHOD_WIDEVINE_GATE_STATUS -> {
+                val textureId = (call.argument<Number>("textureId"))?.toLong()
+                val gates = drmGates
+                result.success(
+                    if (textureId == null || gates == null) mapOf(FastPixDrmGates.KEY_GATED to false)
+                    else gates.status(textureId),
+                )
+            }
+            METHOD_OPEN_WIDEVINE_GATE -> {
+                val textureId = (call.argument<Number>("textureId"))?.toLong()
+                result.success(textureId != null && drmGates?.requestOpen(textureId) == true)
+            }
+            METHOD_SET_PREFERRED_VIDEO_CODEC -> {
+                val player = engineExoPlayer(call)
+                val mimeType = call.argument<String>("mimeType")
+                // Null: the player could not be reached, so nothing is known.
+                result.success(
+                    if (player == null || mimeType == null) {
+                        null
+                    } else {
+                        FastPixCodecPreference.apply(
+                            player,
+                            mimeType,
+                            strict = call.argument<Boolean>("strict") == true,
+                        )
+                    },
+                )
+            }
+            METHOD_CAN_DECODE_HEVC ->
+                result.success(FastPixCodecPreference.decodesInHardware("video/hevc"))
+            METHOD_GET_CURRENT_VIDEO_CODEC ->
+                result.success(engineExoPlayer(call)?.let(FastPixCodecPreference::playing))
             else -> result.notImplemented()
         }
     }
+
+    /** The engine's ExoPlayer for the call's `textureId`, or null when it cannot be reached. */
+    private fun engineExoPlayer(call: MethodCall) =
+        call.argument<Number>("textureId")?.toLong()
+            ?.let { firstFrameDetector?.exoPlayerFor(it) }
 
     // MARK: - Picture-in-Picture
 
@@ -650,6 +713,13 @@ class FastPixVideoPlayerPlugin :
         const val PRERENDER_CHANNEL = "fastpix_video_player/prerender"
         const val VOLUME_EVENTS_CHANNEL = "fastpix_video_player/volume_events"
         const val METHOD_WARM_MANIFEST = "warmManifest"
+        const val METHOD_WIDEVINE_CAPABILITIES = "widevineCapabilities"
+        const val METHOD_ENSURE_WIDEVINE_PATCH = "ensureWidevinePatch"
+        const val METHOD_WIDEVINE_GATE_STATUS = "widevineGateStatus"
+        const val METHOD_OPEN_WIDEVINE_GATE = "openWidevineGate"
+        const val METHOD_SET_PREFERRED_VIDEO_CODEC = "setPreferredVideoCodec"
+        const val METHOD_CAN_DECODE_HEVC = "canDecodeHevc"
+        const val METHOD_GET_CURRENT_VIDEO_CODEC = "getCurrentVideoCodec"
         const val METHOD_USER_LEAVE_HINT = "onUserLeaveHint"
         const val METHOD_PIP_STATE_CHANGED = "pipStateChanged"
         const val METHOD_PIP_DISMISSED = "pipDismissed"

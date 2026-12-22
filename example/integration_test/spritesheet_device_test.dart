@@ -16,13 +16,16 @@ import 'package:integration_test/integration_test.dart';
 ///
 /// ```
 /// cd example
-/// flutter test integration_test/spritesheet_device_test.dart -d <device-id>
+/// flutter test integration_test/spritesheet_device_test.dart -d <device-id> \
+///   --dart-define=FASTPIX_TEST_LONG_PLAYBACK_ID=<public-id>
 /// ```
+///
+/// The playback ID must be a public video long enough to have a spritesheet.
 ///
 /// The first request for an interval makes FastPix generate the image. If this
 /// asset's interval-2 sheet has been evicted, the image-ready wait below times
 /// out on the first run; run it again once generation has finished.
-const String longPublicVideo = '6d75bc7a-6ef7-4b20-ad0e-b11f11bab3e6';
+const String longPublicVideo = String.fromEnvironment('FASTPIX_TEST_LONG_PLAYBACK_ID', defaultValue: 'your-long-playback-id');
 
 Future<void> pumpUntil(
   WidgetTester tester,
@@ -57,9 +60,9 @@ void main() {
     await controller.initialize(
       dataSource: FastPixPlayerDataSource.hls(playbackId: longPublicVideo),
       configuration: FastPixPlayerConfiguration(
-        'device-test-workspace',
-        'device-test-viewer',
-        'metrix.ws.fastpix.io',
+        'your-workspace-id',
+        'your-viewer-uuid',
+        'your-beacon-url',
         controlsConfiguration: const FastPixPlayerControlsConfiguration(
           showControls: false,
           autoPlay: true,

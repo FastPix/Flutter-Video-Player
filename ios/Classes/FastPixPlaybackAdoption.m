@@ -194,7 +194,11 @@ static SEL FastPixOriginalSelector(void) {
                         [certificateUrl length] > 0);
 
     FastPixPreloaded *preloaded = nil;
-    if (!isProtected && url != nil) {
+    // A warm asset parsed the full master; a source filtered to one codec
+    // must open from its filtered text instead. See FastPixCodecManifests.
+    BOOL isCodecFiltered = url != nil && [FastPixCodecManifests isRegistered:url];
+
+    if (!isProtected && !isCodecFiltered && url != nil) {
         preloaded = [FastPixPlayerItemPreloader.shared takeWithUrl:url.absoluteString];
         warm = preloaded.asset;
     }

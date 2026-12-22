@@ -10,6 +10,7 @@ import '../enums/fastpix_video_fit.dart';
 import '../fastpix_player_configuration.dart';
 import '../models/fastpix_player_controls_configuration.dart';
 import '../models/fastpix_player_data_source.dart';
+import '../widgets/fastpix_engine_overlay.dart';
 import 'fastpix_subtitles_layout.dart';
 
 /// Accent used for the played portion of the seek bar.
@@ -123,6 +124,11 @@ BetterPlayerConfiguration buildBetterPlayerConfiguration({
     // in a final field, so a player warmed without it could never show a
     // fullscreen overlay once adopted. Harmless when no overlay is registered.
     routePageBuilder: fastPixFullscreenRoute,
+    // The Widevine L1 surface on Android, above the video and below the
+    // engine's controls, inline and fullscreen alike. A constant, like the
+    // route above: it finds the player it is drawn in at build time, so a
+    // warmed player built long before any source was chosen draws it too.
+    overlay: const FastPixEngineOverlay(),
     // One per player: its sizes follow where that player is drawn, through a
     // getter the controller binds — see FastPixSubtitlesConfiguration.
     subtitlesConfiguration: FastPixSubtitlesConfiguration(),
@@ -286,9 +292,14 @@ Color? parseFastPixColor(String? value) {
 /// drive metrics, are applied after adoption, and including them would cause
 /// spurious refusals.
 ///
-/// Also excluded: `subtitlesConfiguration`, which holds no inputs at all: its
-/// sizes are decided at draw time by the controller that adopts the player,
-/// so it cannot differ between a warmed player and the playback adopting it.
+/// Also excluded, as constants of [buildBetterPlayerConfiguration] rather than
+/// inputs to it: `routePageBuilder` and `overlay` (the Widevine L1
+/// `FastPixEngineOverlay`). And `subtitlesConfiguration`, which holds no
+/// inputs at all: its sizes are decided at draw time by the controller that
+/// adopts the player. They cannot differ between a warmed player and the
+/// playback adopting it. Keep the overlay `const` and parameter-free: anything
+/// per player or per source it needs is looked up at build time, never baked
+/// into the configuration.
 String betterPlayerConfigurationFingerprint({
   FastPixPlayerConfiguration? configuration,
   FastPixPlayerDataSource? dataSource,

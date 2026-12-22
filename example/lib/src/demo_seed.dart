@@ -18,20 +18,20 @@ import 'models/demo_stream.dart';
 ///
 /// ```
 /// # unprotected
-/// YOUR_PLAYBACK_ID
-/// YOUR_PLAYBACK_ID, Your title
+/// your-playback-id
+/// your-playback-id, Trailer
 ///
 /// # signed, but not protected
-/// YOUR_PLAYBACK_ID, Your title, YOUR_PLAYBACK_TOKEN
+/// your-private-playback-id, Protected, <token>
 ///
 /// # DRM: the fourth field is the licence token, and its presence is what
 /// # turns DRM on
-/// YOUR_PLAYBACK_ID, Your title, YOUR_PLAYBACK_TOKEN, YOUR_DRM_TOKEN
+/// your-drm-playback-id, DRM prod, <token>, <drmToken>
 ///
 /// # An asset in another environment: the fifth field is the playback host and
 /// # the sixth the DRM host. Blank fields fall back to the package defaults,
 /// # so a production stream needs neither.
-/// YOUR_PLAYBACK_ID, Your title, YOUR_PLAYBACK_TOKEN, YOUR_DRM_TOKEN, stream.fastpix.com, api.fastpix.com
+/// your-drm-playback-id, DRM staging, <token>, <drmToken>, stream.fastpix.com, api.fastpix.com
 /// ```
 ///
 /// Set the two hosts together. FastPix serves the manifest and the licence
@@ -78,7 +78,7 @@ class DemoSeed {
   /// file:
   ///
   /// ```
-  /// flutter run --dart-define='FASTPIX_PLAYBACK_IDS=YOUR_PLAYBACK_ID, Your title, YOUR_PLAYBACK_TOKEN, YOUR_DRM_TOKEN'
+  /// flutter run --dart-define='FASTPIX_PLAYBACK_IDS=your-drm-playback-id, DRM prod, <token>, <drmToken>'
   /// ```
   ///
   /// A credential passed this way is in your shell history and in the built
@@ -136,10 +136,10 @@ class DemoSeed {
 
   /// The catalog the demo ships with.
   ///
-  /// These are **placeholders**: nothing here plays until each
-  /// `YOUR_PLAYBACK_ID_n` is replaced with a playback ID from your FastPix
-  /// workspace, or real streams are supplied through `assets/local/streams.txt`
-  /// or a define. Every ID must be unique, since [parse] drops repeats.
+  /// Placeholders, so the repository carries no real playback IDs. Replace
+  /// them with your own here, or without editing code through
+  /// `assets/local/streams.txt` or `FASTPIX_PLAYBACK_IDS`. Until then the
+  /// demo lists these entries, but none of them plays.
   ///
   /// They are not read from `.env`. That file is gitignored, and a declared
   /// asset that is missing is a **build failure**, not a graceful degradation
@@ -164,13 +164,15 @@ class DemoSeed {
   /// flutter run --dart-define=FASTPIX_PLAYBACK_IDS=id-one,id-two
   /// ```
   static const List<String> defaultCatalog = <String>[
-    'YOUR_PLAYBACK_ID_1, Video title 1',
-    'YOUR_PLAYBACK_ID_2, Video title 2',
-    'YOUR_PLAYBACK_ID_3, Video title 3',
-    'YOUR_PLAYBACK_ID_4, Video title 4',
-    // Do not add DRM streams here: they need tokens, and tokens must not be
-    // committed. Add them to `assets/local/streams.txt` or `.env` instead:
-    // id, title, token, drmToken, host, drmHost
+    'your-playback-id-1, Video 1',
+    'your-playback-id-2, Video 2',
+    'your-playback-id-3, Video 3',
+    'your-playback-id-4, Video 4',
+    // No DRM entries here, deliberately. A protected stream needs a licence
+    // token, a committed file may not carry one, and a DRM playback ID listed
+    // without its token and its host is not a stream that half works — it is a
+    // 404 that reads like a deleted asset. They live in `.env`, which supplies
+    // all four fields at once. See [_extra].
   ];
 
   /// Whether IDs were supplied on the run command.
